@@ -25,7 +25,7 @@ describe('templateUrl', () => {
 describe('scrubText', () => {
   it('masks emails, phone-length numbers, key/value secrets and opaque tokens', () => {
     const out = scrubText(
-      'user ada@example.com phone +2348012345678 Bearer abc.def password=hunter2 sk_live_51HxYzABCdefGHIjkl0123'
+      'user ada@example.com phone +2348012345678 Bearer abc.def password=hunter2 fake_opaque_51HxYzABCdefGHIjkl0123'
     )
     expect(out).toBe('user [email] phone [number] Bearer [redacted] password=[redacted] [token]')
   })
