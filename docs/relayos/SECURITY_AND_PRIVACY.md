@@ -1,0 +1,45 @@
+# RelayOS — Security and Privacy (repository-specific)
+
+## 1. Existing controls worth preserving (VERIFIED)
+
+- RLS on every public table; membership helper `is_account_member` (mig 017); privilege-column triggers on `profiles`/`accounts` (mig 034/047/055, fixes GHSA-fg5p-2qc3-jmxr); SECURITY DEFINER RPCs with row locks and `REVOKE … FROM PUBLIC` (mig 044 hardened internal definers).
+- AES-256-GCM for provider tokens, AI keys and webhook secrets.
+- Meta webhook HMAC with constant-time compare, multi-secret, fail-closed, body cap.
+- Hashed API keys and invitation tokens; invitation peek/redeem rate-limited.
+- SSRF classifier for outbound URLs (`src/lib/webhooks/ssrf.ts`) with manual redirects.
+- Security headers (HSTS, frame DENY, nosniff, permissions policy); `Cache-Control: no-store` on `/api/*`.
+- Service-role key server-only; `NEXT_PUBLIC_*` limited to URL/anon key/site URL/locale.
+- Unknown errors collapsed to generic 500 (`toErrorResponse`).
+
+## 2. Findings (severity → fix)
+
+| ID | Finding | Evidence | Severity | Fix |
+|---|---|---|---|---|
+| S1 | Customer media in **public** buckets | mig 023/039 `chat-media public=TRUE`; mig 016 `flow-media` | High | Private buckets + signed URLs; migrate existing object URLs |
+| S2 | Non-durable webhook processing; one bad tenant token aborts batch | `webhook/route.ts:282, :399` | High | try/catch per entry now; outbox + worker in Phase 1/6 |
+| S3 | No DB-level isolation tests | mig 034 header | High | pgTAP/integration harness in CI |
+| S4 | Browser queries rely on RLS-only scoping (breaks with multi-membership) | e.g. `contacts/page.tsx`, `conversation-list.tsx` | High (latent) | Explicit workspace filters before enabling multi-membership |
+| S5 | No consent/opt-out handling for broadcasts | no matches in src/migrations | High (compliance) | Consent records, STOP handling, suppression lists (Phase 3/8) |
+| S6 | Non-tenant-scoped status updates (templates, broadcast recipients) | `template-webhook.ts:170`; `broadcast-recipient-webhook.ts` | Medium | Add account filter |
+| S7 | No cross-tenant FK constraints; engine ids unchecked | mig 001/017; `automations/engine.ts create_deal` | Medium | Composite FKs + service validation |
+| S8 | In-memory rate limiting | `src/lib/rate-limit.ts:49` | Medium | Shared store |
+| S9 | Ciphertext/hash readable by all members | `ai_configs_select`, `whatsapp_config_select`, `api_keys_select` | Medium | Column grants/views |
+| S10 | Single encryption key, no rotation | `encryption.ts` | Medium | Keyring with key ids; rotation job |
+| S11 | Outbound DNS-rebinding window; any port | `ssrf.ts`, `deliver.ts`, `openai-compatible.ts` | Medium | Resolve once and pin IP (custom agent/dispatcher); port allowlist |
+| S12 | Automation webhook header secrets in plaintext `step_config` | `automation_steps.step_config` | Medium | Encrypted connection references |
+| S13 | No audit log; no error monitoring; `console` logs may contain PII | — | Medium | `audit_logs`, Sentry, redacting logger |
+| S14 | CSP report-only with `unsafe-inline`/`unsafe-eval` | `next.config.ts` | Low | Nonce-based CSP, enforce |
+| S15 | MCP allows `http://` base URL | `mcp-server/src/config.ts` | Low | https except localhost |
+| S16 | Keys survive member removal | `api_keys.created_by ON DELETE SET NULL` | Low | Policy decision D-08 |
+
+## 3. Requirements for new work
+
+Every new route: zod validation, `withContext` authorization, workspace-scoped queries, audit on security-relevant actions. Every job: carries workspace id + correlation id + idempotency key; re-establishes context. Every outbound call: timeout, SSRF check for user-supplied URLs, redaction in logs. AI: secrets never in prompts; retrieved/customer content treated as untrusted; tool calls authorised server-side; high-impact tools gated by approval.
+
+## 4. Privacy readiness
+
+Data inventory (contacts, messages, media, embeddings, logs); retention settings per workspace; export (contacts, conversations, deals) and deletion including derived data (chunks/embeddings, mirrored media, usage logs); DPA/sub-processor list (Supabase, Meta, Google Gemini, hosting, Sentry). No compliance claims (GDPR, SOC 2, etc.) until formally assessed.
+
+## 5. Security test plan (to add)
+
+Cross-tenant read/write (DB + API + storage + realtime); role escalation; revoked membership/API key; webhook bad signature + replay; duplicate payment events (Phase 7); prompt-injection attempts to trigger ungranted tools; SSRF (private IPs, redirects, rebinding); rate-limit across two instances.

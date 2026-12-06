@@ -1,0 +1,43 @@
+# RelayOS — Implementation Roadmap (post-audit)
+
+Estimates are **engineer-weeks for one senior full-stack engineer working with AI assistance**, as planning ranges, not commitments. Add 20–30 % for review, QA and owner feedback cycles. Parallel engineers shorten calendar time only where phases are independent.
+
+## Changes to the original phase order (and why)
+
+1. **New Phase 0.5 — Stabilise & secure the fork.** Several high-severity findings (public media bucket, webhook batch abort, unscoped status updates) are small fixes and should not wait for the tenancy rebuild.
+2. **Durable jobs move from Phase 6 to Phase 1B.** Webhooks, broadcasts, AI auto-reply and outbound webhooks all depend on it; building AI Workforce (Phase 4–5) on `after()` would repeat today's data-loss risk.
+3. **Commerce (7) and Marketing/Bookings (8) are post-MVP**, per the PRD's own MVP list. Broadcast consent/opt-out is pulled into Phase 3 because it is a compliance prerequisite for any WhatsApp marketing.
+
+## Phases
+
+| Phase | Scope | Depends on | Est. (eng-wks) | Key risks |
+|---|---|---|---|---|
+| **0.5 Stabilise** | Real git fork + branch protection; Vitest Windows alias fix; `middleware→proxy`; rebrand (keep MIT notice); private media buckets + signed URLs; per-entry try/catch in webhook; account-scope template/broadcast-recipient status updates; restrict ciphertext/hash columns; **DB isolation test harness** (local Supabase in CI); shared rate limiter; Sentry + structured logger; `.env` validation | Owner: fork URL, Supabase staging project | 2–3 | Signed-URL migration of existing message `media_url`s |
+| **1A SaaS foundation (tenancy)** | organisations, organisation/workspace members, account→workspace mapping, backfill, `is_account_member` re-pointed, multi-membership invitations, workspace switcher + URL-scoped routes, explicit workspace filters in all 48 client files, permission model (role defaults + capabilities), `audit_logs`, platform-staff flag, composite FKs | 0.5 | 4–6 | Missed client query → cross-workspace UI leak (mitigated by harness + checklist + flag) |
+| **1B Durable jobs** | Postgres job queue + worker process, transactional outbox from webhook, idempotency keys, retries/backoff/DLQ, cron replacement (scheduled jobs), job health view; move webhook post-processing, AI auto-reply, outbound webhook delivery onto it | 0.5; hosting decision D-01 | 2–4 | Hosting must support a persistent worker |
+| **2 Billing & entitlements** | Plans, Stripe Billing subscriptions (org-level), entitlements service enforced server-side, `usage_events` ledger + aggregates, trials/upgrade/downgrade, limit UX | 1A, 1B | 3–5 | Pricing model undecided (D-04) |
+| **3 Communication & CRM** | Meta Embedded Signup + platform verify token, channel_connections with multi-number, token health job, 24 h window + error mapping + timeouts, worker-based broadcasts with tier-aware throttling, consent/opt-out/suppression, companies, tasks/activities, customer timeline, lifecycle stages, export | 1A, 1B; Meta Tech Provider approval (D-06) | 6–9 | Meta review lead time |
+| **4 Gemini & AI foundation** | `AiProvider` interface, Gemini adapter (chat, structured, embeddings), agent registry + immutable versions (migrate `ai_configs`), platform key + metering into usage ledger, playground on versions | 1B, 2 | 3–5 | Embedding dimension migration/reindex |
+| **5 Knowledge, memory, tools, approvals** | File ingestion with limits, per-agent KB scoping, tool registry with risk classes + server-side authorization, approval queue UI, execution traces, memory governance, eval suites | 4 | 4–6 | Prompt-injection hardening |
+| **6 Unified workflow runtime** | Versioned workflows, merge automations + flows onto the job runtime, approval/AI/delay nodes, run monitoring, replay, migration of existing definitions with shadow mode | 1B, 5 (AI nodes) | 6–8 | Behavioural parity for existing customers |
+| — **MVP launch gate** — | Phase 10 subset: platform admin essentials, backups/restore test, monitoring/alerts, privacy export/delete, legal pages, load test | 0.5–6 | 3–4 | — |
+| 7 Commerce & payments | Catalogue, orders, inventory, payment links; Stripe/Paystack/Flutterwave merchant adapters; verified webhooks; reconciliation; refunds | 1B, 2, 3 | 6–8 | Merchant eligibility per market |
+| 8 Marketing, bookings, analytics | Campaigns & segmentation on consent model, bookings + Google Calendar, central metric definitions & reports | 3, 6 | 6–10 | Calendar sync edge cases |
+| 9 Developer platform | Workspace keys, granular scopes, idempotency keys, webhook delivery log/retries/rotation, OpenAPI, hosted OAuth MCP, Zapier/Make/n8n | 1A, 1B | 4–6 | MCP auth spec churn |
+| 10 Enterprise & launch hardening | Feature flags, support tooling, nonce CSP, MFA enforcement for admins, perf & accessibility passes, docs | all | 4–6 | — |
+
+**Totals:** MVP (0.5 → 6 + launch gate) ≈ **33–50 engineer-weeks**; full roadmap ≈ **53–80 engineer-weeks**.
+
+## Acceptance criteria per phase (summary)
+
+- **0.5**: all CI checks green on Windows and Linux; media objects unreachable via public URL; isolation harness runs ≥10 cross-tenant cases in CI.
+- **1A**: user in 2 orgs × 2 workspaces sees only the active workspace in every screen, API and realtime channel; revocation immediate; existing single-account users unaffected (snapshot comparison); all 1,728 existing tests + new isolation suite pass.
+- **1B**: kill worker mid-processing → no lost and no duplicated outbound messages; webhook ack < 1 s at p95; DLQ visible with diagnostics.
+- **2**: entitlement checks enforced server-side (API returns 402/403 with code); usage ledger idempotent under duplicate events; Stripe webhook verified + replay-safe.
+- **3**: Embedded Signup end-to-end on a test WABA; opted-out contact never receives marketing template; broadcast survives closing the browser.
+- **4–5**: agent tool call outside grants is refused and audited; approval-required tool waits for human decision; usage/cost attributed per org/workspace/agent.
+- **6**: definition edit doesn't affect running runs; replay never re-sends confirmed steps.
+
+## Phase 1 proposal (for approval after this audit)
+
+Start with **0.5** (2–3 weeks), then **1A and 1B in parallel tracks** if two engineers are available, otherwise 1A then 1B. Detailed task breakdown will be produced at the start of each phase per the delivery protocol.
