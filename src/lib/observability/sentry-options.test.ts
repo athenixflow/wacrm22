@@ -6,7 +6,7 @@ import {
   scrubBreadcrumb,
   scrubSentryEvent,
   sentryOptions,
-  stripQuery,
+  scrubUrl,
 } from './sentry-options'
 import { log, setErrorReporter } from './logger'
 
@@ -89,7 +89,8 @@ describe('scrubSentryEvent', () => {
     expect(json).not.toContain('203.0.113.7')
     expect(json).not.toContain('15551230000')
     expect(json).not.toContain('customer message')
-    expect(out.request?.url).toBe('https://crm.example/join/abc')
+    // Path templated too: the invite token is in the path, not the query.
+    expect(out.request?.url).toBe('https://crm.example/join/:token')
     expect(out.request?.headers).toEqual({
       'User-Agent': 'Mozilla/5.0',
       'X-Request-Id': 'req-1',
@@ -106,7 +107,32 @@ describe('scrubSentryEvent', () => {
   it('handles minimal events', () => {
     expect(scrubSentryEvent({} as ErrorEvent)).toEqual({})
     expect(scrubBreadcrumb({ message: 'click' })).toEqual({ message: 'click' })
-    expect(stripQuery(undefined)).toBeUndefined()
+    expect(scrubUrl(undefined)).toBeUndefined()
+  })
+
+  it('scrubs free-text exception messages, event messages, transactions and breadcrumb messages', () => {
+    const event = {
+      message: 'Send to 15551230000 failed',
+      transaction: 'GET /join/Zx9kQ2mV7pL4nR8tW1yB3cD5eF6gH0j',
+      exception: {
+        values: [
+          {
+            type: 'Error',
+            value:
+              'Meta API error: (#131030) Recipient +15551230000 not in allowed list; contact ada@example.com; token: EAAGm0PX4ZCpsBAKZ123abc',
+          },
+        ],
+      },
+      breadcrumbs: [{ message: 'retrying for ada@example.com' }],
+    } as unknown as ErrorEvent
+    const out = scrubSentryEvent(event)
+    const json = JSON.stringify(out)
+    for (const secret of ['15551230000', 'ada@example.com', 'EAAGm0PX4ZCpsBAKZ123abc', 'Zx9kQ2mV7pL4nR8tW1yB3cD5eF6gH0j']) {
+      expect(json).not.toContain(secret)
+    }
+    // Meta's error code (6 digits) is diagnostic and survives.
+    expect(out.exception?.values?.[0].value).toContain('#131030')
+    expect(out.transaction).toBe('GET /join/:token')
   })
 })
 

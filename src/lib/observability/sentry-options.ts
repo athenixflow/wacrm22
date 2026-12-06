@@ -21,7 +21,8 @@
 // ============================================================
 
 import type { Breadcrumb, ErrorEvent } from '@sentry/nextjs'
-import { redact } from './redact'
+import { redact, scrubText } from './redact'
+import { templateUrl } from './url-template'
 
 export const SENTRY_ENVIRONMENTS = ['development', 'staging', 'production'] as const
 export type SentryEnvironment = (typeof SENTRY_ENVIRONMENTS)[number]
@@ -59,19 +60,19 @@ export function parseSampleRate(raw: string | undefined, fallback: number): numb
   return Number.isFinite(n) && n >= 0 && n <= 1 ? n : fallback
 }
 
-/** "https://x.example/a/b?token=1#f" → "https://x.example/a/b". */
-export function stripQuery(url: string | undefined): string | undefined {
-  if (!url) return url
-  const cut = url.search(/[?#]/)
-  return cut === -1 ? url : url.slice(0, cut)
-}
+/**
+ * URLs leave the process only as route templates: no query string or
+ * fragment, and variable path segments (invite tokens, ids, emails,
+ * token-like strings) replaced with placeholders.
+ */
+export const scrubUrl = templateUrl
 
 function scrubHeaders(headers: Record<string, string> | undefined) {
   if (!headers) return headers
   const kept: Record<string, string> = {}
   for (const [name, value] of Object.entries(headers)) {
     if (ALLOWED_REQUEST_HEADERS.includes(name.toLowerCase())) {
-      kept[name] = name.toLowerCase() === 'referer' ? (stripQuery(value) ?? '') : value
+      kept[name] = name.toLowerCase() === 'referer' ? (scrubUrl(value) ?? '') : value
     }
   }
   return kept
@@ -79,8 +80,19 @@ function scrubHeaders(headers: Record<string, string> | undefined) {
 
 /** Remove personal data and secrets from an error event before it leaves the process. */
 export function scrubSentryEvent<T extends ErrorEvent>(event: T): T {
+  if (event.exception?.values) {
+    for (const value of event.exception.values) {
+      if (value.value) value.value = scrubText(value.value)
+    }
+  }
+  if (typeof event.message === 'string') event.message = scrubText(event.message)
+  if (event.logentry?.message) event.logentry.message = scrubText(event.logentry.message)
+  if (event.transaction?.includes('/')) {
+    // "GET /join/abc" → "GET /join/:token"; Next's route names ("[token]") pass through.
+    event.transaction = event.transaction.replace(/\/[^\s]*/, (path) => scrubUrl(path) ?? path)
+  }
   if (event.request) {
-    event.request.url = stripQuery(event.request.url)
+    event.request.url = scrubUrl(event.request.url)
     delete event.request.cookies
     delete event.request.data
     delete event.request.query_string
@@ -110,11 +122,12 @@ export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
   const data = breadcrumb.data ? { ...breadcrumb.data } : undefined
   if (data) {
     for (const key of ['url', 'to', 'from']) {
-      if (typeof data[key] === 'string') data[key] = stripQuery(data[key] as string)
+      if (typeof data[key] === 'string') data[key] = scrubUrl(data[key] as string)
     }
   }
   return {
     ...breadcrumb,
+    ...(breadcrumb.message ? { message: scrubText(breadcrumb.message) } : {}),
     ...(data ? { data: redact(data) as Record<string, unknown> } : {}),
   }
 }
