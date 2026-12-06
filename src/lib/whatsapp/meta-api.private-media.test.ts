@@ -29,12 +29,12 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-const BASE = { phoneNumberId: 'pn', accessToken: 'tok', to: '15551230000' }
+const BASE = { phoneNumberId: 'pn', accessToken: 'tok', to: '15551230000', accountId: 'acc-1' }
 
 describe('private media links sent to Meta', () => {
   it('sendMediaMessage hands Meta a signed link for stored chat-media', async () => {
     await sendMediaMessage({ ...BASE, kind: 'image', link: STORED })
-    expect(h.sign).toHaveBeenCalledWith(STORED, 3600)
+    expect(h.sign).toHaveBeenCalledWith(STORED, 3600, 'acc-1')
     expect((bodies[0].image as { link: string }).link).toBe(SIGNED)
   })
 
@@ -60,6 +60,14 @@ describe('private media links sent to Meta', () => {
     expect(header.parameters[0].image.link).toBe(SIGNED)
   })
 
+  it('refuses to send (no Meta call) when the media belongs to another account', async () => {
+    h.sign.mockRejectedValueOnce(new Error('Media file does not belong to this account'))
+    await expect(
+      sendMediaMessage({ ...BASE, kind: 'image', link: STORED.replace('account-1', 'account-2') })
+    ).rejects.toThrow(/does not belong/)
+    expect(bodies).toHaveLength(0)
+  })
+
   it('signs a per-send header override, and skips signing when a media id is used', async () => {
     const template = {
       name: 'promo',
@@ -76,7 +84,7 @@ describe('private media links sent to Meta', () => {
       template,
       messageParams: { headerMediaUrl: STORED },
     })
-    expect(h.sign).toHaveBeenLastCalledWith(STORED, 3600)
+    expect(h.sign).toHaveBeenLastCalledWith(STORED, 3600, 'acc-1')
 
     h.sign.mockClear()
     await sendTemplateMessage({

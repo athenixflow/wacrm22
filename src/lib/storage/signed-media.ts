@@ -49,13 +49,55 @@ export async function signStorageObject(
   return data.signedUrl
 }
 
+/** Thrown when a URL names private media outside the acting account. */
+export class MediaOwnershipError extends Error {
+  constructor() {
+    super('Media file does not belong to this account')
+    this.name = 'MediaOwnershipError'
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /**
- * A fetchable URL for `url`: a signed URL for our private media,
- * otherwise `url` itself.
+ * Does `ref` sit in `accountId`'s storage? Objects live under
+ * `account-<accountId>/`; flow media uploaded before migration 020 lives
+ * under `<userId>/`, which counts only if that user belongs to the
+ * account. This is the tenant gate for every signature we issue — the
+ * service role can sign anything, so nothing may be signed without it.
  */
-export async function signStorageMediaUrl(url: string, ttlSeconds: number): Promise<string> {
+export async function isObjectOwnedByAccount(
+  ref: StorageObjectRef,
+  accountId: string
+): Promise<boolean> {
+  if (!accountId) return false
+  const folder = ref.path.split('/')[0]
+  if (folder === `account-${accountId}`) return true
+  if (ref.bucket !== 'flow-media' || !UUID.test(folder)) return false
+  const { data } = await storageAdmin()
+    .from('profiles')
+    .select('account_id')
+    .eq('user_id', folder)
+    .maybeSingle()
+  return data?.account_id === accountId
+}
+
+/**
+ * A fetchable URL for `url` on behalf of `accountId`: a signed URL when
+ * it names our private media AND that media belongs to the account,
+ * `url` itself when it is not our private media. Throws
+ * MediaOwnershipError for another account's media — callers must refuse
+ * the operation, never fall back to the raw URL.
+ */
+export async function signStorageMediaUrl(
+  url: string,
+  ttlSeconds: number,
+  accountId: string
+): Promise<string> {
   const ref = parseStorageMediaUrl(url)
-  return ref ? signStorageObject(ref, ttlSeconds) : url
+  if (!ref) return url
+  if (!(await isObjectOwnedByAccount(ref, accountId))) throw new MediaOwnershipError()
+  return signStorageObject(ref, ttlSeconds)
 }
 
 /** Test-only: drop the cached client so env changes take effect. */

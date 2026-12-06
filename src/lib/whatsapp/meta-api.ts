@@ -428,8 +428,14 @@ export interface SendMediaMessageArgs {
   accessToken: string
   to: string
   kind: MediaKind
-  /** Public URL Meta fetches at send time. */
+  /** URL Meta fetches at send time. Our private media is signed first. */
   link: string
+  /**
+   * The account sending. Private storage media is only signed when it
+   * belongs to this account (RelayOS phase 0.5) — a link to another
+   * tenant's object is refused, never signed.
+   */
+  accountId: string
   /** Optional caption — Meta caps at 1024 chars. Documents + images + videos accept it; audio does NOT. */
   caption?: string
   /** Document-only. Shown in the recipient's chat as the file name. Ignored for image/video/audio. */
@@ -452,7 +458,7 @@ export interface SendMediaMessageArgs {
 export async function sendMediaMessage(
   args: SendMediaMessageArgs,
 ): Promise<MetaSendResult> {
-  const { phoneNumberId, accessToken, to, kind, link, caption, filename, contextMessageId } = args
+  const { phoneNumberId, accessToken, to, kind, link, caption, filename, contextMessageId, accountId } = args
   if (!link) throw new Error('sendMediaMessage requires a link.')
   const url = `${META_API_BASE}/${phoneNumberId}/messages`
 
@@ -462,7 +468,7 @@ export async function sendMediaMessage(
   // Our private media (chat-media / flow-media) is not publicly
   // fetchable; hand Meta a short-lived signed URL instead. Other URLs
   // pass through unchanged.
-  const fetchableLink = await signStorageMediaUrl(link, META_SEND_URL_TTL_SECONDS)
+  const fetchableLink = await signStorageMediaUrl(link, META_SEND_URL_TTL_SECONDS, accountId)
   const media: Record<string, unknown> = { link: fetchableLink }
   if (caption && kind !== 'audio') media.caption = caption
   if (kind === 'document' && filename) media.filename = filename
@@ -525,6 +531,11 @@ export interface SendTemplateMessageArgs {
   messageParams?: SendTimeParams
   /** Meta's message_id of the message being replied to. */
   contextMessageId?: string
+  /**
+   * The account sending. A media header that points at private storage
+   * is only signed when it belongs to this account (RelayOS phase 0.5).
+   */
+  accountId: string
 }
 
 /**
@@ -551,6 +562,7 @@ export async function sendTemplateMessage(
     template,
     messageParams,
     contextMessageId,
+    accountId,
   } = args
   const url = `${META_API_BASE}/${phoneNumberId}/messages`
 
@@ -568,7 +580,7 @@ export async function sendTemplateMessage(
       ? undefined
       : (messageParams?.headerMediaUrl ?? template.header_media_url ?? undefined)
     const headerMediaUrl = headerLink
-      ? await signStorageMediaUrl(headerLink, META_SEND_URL_TTL_SECONDS)
+      ? await signStorageMediaUrl(headerLink, META_SEND_URL_TTL_SECONDS, accountId)
       : messageParams?.headerMediaUrl
     const components = buildSendComponents(template, {
       // Legacy callers pass body values in `params`; fold them into

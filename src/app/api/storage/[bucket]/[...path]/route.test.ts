@@ -14,10 +14,14 @@ vi.mock('@/lib/auth/account', async () => {
   const actual = await vi.importActual<typeof import('@/lib/auth/account')>('@/lib/auth/account')
   return { ...actual, getCurrentAccount: h.getCurrentAccount }
 })
-vi.mock('@/lib/storage/signed-media', () => ({
-  BROWSER_REDIRECT_TTL_SECONDS: 300,
-  signStorageObject: h.signStorageObject,
-}))
+// Real ownership gate (isObjectOwnedByAccount, backed by the mocked
+// supabase client below); only the actual signing is stubbed.
+vi.mock('@/lib/storage/signed-media', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/storage/signed-media')>(
+    '@/lib/storage/signed-media'
+  )
+  return { ...actual, signStorageObject: h.signStorageObject }
+})
 vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     from: () => ({

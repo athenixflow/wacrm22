@@ -32,6 +32,8 @@ const unreachableMessage = () => t('headerUrlUnreachable')
 export async function ensureMediaHeaderHandle(
   payload: TemplatePayload,
   accessToken: string,
+  /** The template's account: only its own private media may be signed. */
+  accountId: string,
 ): Promise<void> {
   const kind = payload.header_type
   if (!isMediaHeaderKind(kind)) return
@@ -54,7 +56,18 @@ export async function ensureMediaHeaderHandle(
   // Our own uploads live in a private bucket: fetch them through a
   // short-lived signed URL (still a public Supabase host, so the SSRF
   // guard below applies unchanged). Other links pass through.
-  const sampleUrl = await signStorageMediaUrl(payload.header_media_url, SAMPLE_FETCH_TTL_SECONDS)
+  let sampleUrl: string
+  try {
+    sampleUrl = await signStorageMediaUrl(
+      payload.header_media_url,
+      SAMPLE_FETCH_TTL_SECONDS,
+      accountId,
+    )
+  } catch {
+    // Another account's object (or a signing failure): same message as
+    // an unreachable URL, so this is not an existence oracle.
+    throw new Error(unreachableMessage())
+  }
   if (!(await isDeliverableUrl(sampleUrl))) {
     throw new Error(unreachableMessage())
   }

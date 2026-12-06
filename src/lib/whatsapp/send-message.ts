@@ -35,6 +35,7 @@ import {
   type InteractiveMessagePayload,
 } from '@/lib/whatsapp/interactive';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
+import { MediaOwnershipError } from '@/lib/storage/signed-media';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
   phoneVariants,
@@ -346,6 +347,7 @@ export async function sendMessageToConversation(
   const attempt = async (phone: string): Promise<string> => {
     if (messageType === 'template') {
       const result = await sendTemplateMessage({
+        accountId,
         phoneNumberId: config.phone_number_id,
         accessToken,
         to: phone,
@@ -360,6 +362,7 @@ export async function sendMessageToConversation(
     }
     if (isMediaKind) {
       const result = await sendMediaMessage({
+        accountId,
         phoneNumberId: config.phone_number_id,
         accessToken,
         to: phone,
@@ -440,6 +443,11 @@ export async function sendMessageToConversation(
 
     if (lastError) throw lastError;
   } catch (err) {
+    // The media link names another account's private file: the caller's
+    // request is at fault, not Meta, and nothing was sent.
+    if (err instanceof MediaOwnershipError) {
+      throw new SendMessageError('media_not_found', 'Media file not found', 400);
+    }
     const message =
       err instanceof Error ? err.message : 'Unknown Meta API error';
     console.error('[send-message] Meta send failed for all variants:', message);

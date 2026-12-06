@@ -26,7 +26,7 @@ function captureFetch() {
   })
 }
 
-const BASE = { phoneNumberId: 'pn-1', accessToken: 'tok' } as const
+const BASE = { phoneNumberId: 'pn-1', accessToken: 'tok', accountId: 'acc-1' } as const
 const BSUID = 'US.13491208655302741918'
 const PARENT_BSUID = 'US.ENT.11815799212886844830'
 

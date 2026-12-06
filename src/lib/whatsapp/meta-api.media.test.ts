@@ -27,6 +27,7 @@ const BASE = {
   accessToken: "test-token",
   to: "1234567890",
   link: "https://cdn.example.com/file",
+  accountId: "acc-1",
 } as const;
 
 describe("sendMediaMessage — payload shape", () => {

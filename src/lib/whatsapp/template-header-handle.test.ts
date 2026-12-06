@@ -58,21 +58,21 @@ describe('ensureMediaHeaderHandle', () => {
 
   it('is a no-op for non-media headers', async () => {
     const p = payload({ header_type: 'text', header_content: 'Hi' });
-    await ensureMediaHeaderHandle(p, 'tok');
+    await ensureMediaHeaderHandle(p, 'tok', 'acc-1');
     expect(uploadResumableMedia).not.toHaveBeenCalled();
     expect(p.header_handle).toBeUndefined();
   });
 
   it('is a no-op when a handle already exists', async () => {
     const p = payload({ header_handle: 'existing' });
-    await ensureMediaHeaderHandle(p, 'tok');
+    await ensureMediaHeaderHandle(p, 'tok', 'acc-1');
     expect(uploadResumableMedia).not.toHaveBeenCalled();
     expect(p.header_handle).toBe('existing');
   });
 
   it('throws an actionable error when META_APP_ID is unset', async () => {
     const p = payload();
-    await expect(ensureMediaHeaderHandle(p, 'tok')).rejects.toThrow(/META_APP_ID/);
+    await expect(ensureMediaHeaderHandle(p, 'tok', 'acc-1')).rejects.toThrow(/META_APP_ID/);
   });
 
   describe('image headers (unchanged from #230)', () => {
@@ -80,7 +80,7 @@ describe('ensureMediaHeaderHandle', () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('image/jpeg', 2048)));
       const p = payload();
-      await ensureMediaHeaderHandle(p, 'tok');
+      await ensureMediaHeaderHandle(p, 'tok', 'acc-1');
       expect(uploadResumableMedia).toHaveBeenCalledOnce();
       expect(uploadedAs()).toEqual({ fileName: 'header.jpg', mimeType: 'image/jpeg' });
       expect(p.header_handle).toBe('HANDLE123');
@@ -89,21 +89,21 @@ describe('ensureMediaHeaderHandle', () => {
     it('names a PNG sample header.png', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('image/png', 2048)));
-      await ensureMediaHeaderHandle(payload(), 'tok');
+      await ensureMediaHeaderHandle(payload(), 'tok', 'acc-1');
       expect(uploadedAs()).toEqual({ fileName: 'header.png', mimeType: 'image/png' });
     });
 
     it('assumes JPEG when the sample has no Content-Type', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse(null, 2048)));
-      await ensureMediaHeaderHandle(payload(), 'tok');
+      await ensureMediaHeaderHandle(payload(), 'tok', 'acc-1');
       expect(uploadedAs()).toEqual({ fileName: 'header.jpg', mimeType: 'image/jpeg' });
     });
 
     it('rejects a non-image content type', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('text/html')));
-      await expect(ensureMediaHeaderHandle(payload(), 'tok')).rejects.toThrow(
+      await expect(ensureMediaHeaderHandle(payload(), 'tok', 'acc-1')).rejects.toThrow(
         /Header image must be JPEG or PNG/,
       );
     });
@@ -111,7 +111,7 @@ describe('ensureMediaHeaderHandle', () => {
     it('rejects an image over 5 MB', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('image/png', 6 * MB)));
-      await expect(ensureMediaHeaderHandle(payload(), 'tok')).rejects.toThrow(/5 MB/);
+      await expect(ensureMediaHeaderHandle(payload(), 'tok', 'acc-1')).rejects.toThrow(/5 MB/);
     });
   });
 
@@ -126,7 +126,7 @@ describe('ensureMediaHeaderHandle', () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('application/pdf', 4 * MB)));
       const p = doc();
-      await ensureMediaHeaderHandle(p, 'tok');
+      await ensureMediaHeaderHandle(p, 'tok', 'acc-1');
       expect(uploadResumableMedia).toHaveBeenCalledOnce();
       expect(uploadedAs()).toEqual({ fileName: 'header.pdf', mimeType: 'application/pdf' });
       expect(p.header_handle).toBe('HANDLE123');
@@ -143,7 +143,7 @@ describe('ensureMediaHeaderHandle', () => {
           ),
         ),
       );
-      await ensureMediaHeaderHandle(doc(), 'tok');
+      await ensureMediaHeaderHandle(doc(), 'tok', 'acc-1');
       expect(uploadedAs()).toEqual({
         fileName: 'header.docx',
         mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -153,14 +153,14 @@ describe('ensureMediaHeaderHandle', () => {
     it('assumes PDF when the sample has no Content-Type', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse(null, 1024)));
-      await ensureMediaHeaderHandle(doc(), 'tok');
+      await ensureMediaHeaderHandle(doc(), 'tok', 'acc-1');
       expect(uploadedAs()).toEqual({ fileName: 'header.pdf', mimeType: 'application/pdf' });
     });
 
     it('rejects a non-document content type with a clear message', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('image/jpeg')));
-      await expect(ensureMediaHeaderHandle(doc(), 'tok')).rejects.toThrow(
+      await expect(ensureMediaHeaderHandle(doc(), 'tok', 'acc-1')).rejects.toThrow(
         /Header document must be PDF, Word, PowerPoint, Excel or plain text \(got image\/jpeg\)/,
       );
       expect(uploadResumableMedia).not.toHaveBeenCalled();
@@ -169,14 +169,14 @@ describe('ensureMediaHeaderHandle', () => {
     it('allows documents above the 16 MB chat-media bucket cap (Meta allows 100 MB)', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('application/pdf', 40 * MB)));
-      await ensureMediaHeaderHandle(doc(), 'tok');
+      await ensureMediaHeaderHandle(doc(), 'tok', 'acc-1');
       expect(uploadResumableMedia).toHaveBeenCalledOnce();
     });
 
     it('rejects a document over 100 MB', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('application/pdf', 101 * MB)));
-      await expect(ensureMediaHeaderHandle(doc(), 'tok')).rejects.toThrow(
+      await expect(ensureMediaHeaderHandle(doc(), 'tok', 'acc-1')).rejects.toThrow(
         /Header document is 101\.0 MB — Meta's limit is 100 MB/,
       );
       expect(uploadResumableMedia).not.toHaveBeenCalled();
@@ -191,7 +191,7 @@ describe('ensureMediaHeaderHandle', () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('video/mp4', 8 * MB)));
       const p = video();
-      await ensureMediaHeaderHandle(p, 'tok');
+      await ensureMediaHeaderHandle(p, 'tok', 'acc-1');
       expect(uploadResumableMedia).toHaveBeenCalledOnce();
       expect(uploadedAs()).toEqual({ fileName: 'header.mp4', mimeType: 'video/mp4' });
       expect(p.header_handle).toBe('HANDLE123');
@@ -200,14 +200,14 @@ describe('ensureMediaHeaderHandle', () => {
     it('accepts 3GPP', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('video/3gpp', 1024)));
-      await ensureMediaHeaderHandle(video(), 'tok');
+      await ensureMediaHeaderHandle(video(), 'tok', 'acc-1');
       expect(uploadedAs()).toEqual({ fileName: 'header.3gp', mimeType: 'video/3gpp' });
     });
 
     it('rejects a non-video content type', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('video/quicktime')));
-      await expect(ensureMediaHeaderHandle(video(), 'tok')).rejects.toThrow(
+      await expect(ensureMediaHeaderHandle(video(), 'tok', 'acc-1')).rejects.toThrow(
         /Header video must be MP4 or 3GPP \(got video\/quicktime\)/,
       );
     });
@@ -215,7 +215,7 @@ describe('ensureMediaHeaderHandle', () => {
     it('rejects a video over 16 MB', async () => {
       vi.stubEnv('META_APP_ID', 'app-1');
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse('video/mp4', 17 * MB)));
-      await expect(ensureMediaHeaderHandle(video(), 'tok')).rejects.toThrow(/16 MB/);
+      await expect(ensureMediaHeaderHandle(video(), 'tok', 'acc-1')).rejects.toThrow(/16 MB/);
       expect(uploadResumableMedia).not.toHaveBeenCalled();
     });
   });
@@ -232,7 +232,7 @@ describe('ensureMediaHeaderHandle', () => {
     vi.stubGlobal('fetch', fetchSpy);
 
     const p = payload({ header_media_url: 'http://169.254.169.254/latest/meta-data/' });
-    await expect(ensureMediaHeaderHandle(p, 'tok')).rejects.toThrow(/publicly reachable/);
+    await expect(ensureMediaHeaderHandle(p, 'tok', 'acc-1')).rejects.toThrow(/publicly reachable/);
 
     expect(isDeliverableUrl).toHaveBeenCalledWith('http://169.254.169.254/latest/meta-data/');
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -248,7 +248,7 @@ describe('ensureMediaHeaderHandle', () => {
 
     for (const header_type of ['document', 'video'] as const) {
       const p = payload({ header_type, header_media_url: 'http://10.0.0.5/internal.pdf' });
-      await expect(ensureMediaHeaderHandle(p, 'tok')).rejects.toThrow(/publicly reachable/);
+      await expect(ensureMediaHeaderHandle(p, 'tok', 'acc-1')).rejects.toThrow(/publicly reachable/);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(uploadResumableMedia).not.toHaveBeenCalled();
@@ -261,7 +261,7 @@ describe('ensureMediaHeaderHandle', () => {
     for (const header_type of ['image', 'video', 'document'] as const) {
       vi.mocked(isDeliverableUrl).mockResolvedValue(false);
       vi.stubGlobal('fetch', vi.fn(async () => mediaResponse()));
-      const blocked = await ensureMediaHeaderHandle(payload({ header_type }), 'tok').catch(
+      const blocked = await ensureMediaHeaderHandle(payload({ header_type }), 'tok', 'acc-1').catch(
         (e: Error) => e.message,
       );
 
@@ -272,7 +272,7 @@ describe('ensureMediaHeaderHandle', () => {
           throw new Error('ECONNREFUSED');
         }),
       );
-      const unreachable = await ensureMediaHeaderHandle(payload({ header_type }), 'tok').catch(
+      const unreachable = await ensureMediaHeaderHandle(payload({ header_type }), 'tok', 'acc-1').catch(
         (e: Error) => e.message,
       );
 
@@ -289,9 +289,34 @@ describe('ensureMediaHeaderHandle', () => {
     const fetchSpy = vi.fn(async () => mediaResponse('image/jpeg', 1024));
     vi.stubGlobal('fetch', fetchSpy);
 
-    await ensureMediaHeaderHandle(payload(), 'tok');
+    await ensureMediaHeaderHandle(payload(), 'tok', 'acc-1');
 
     const init = (fetchSpy.mock.calls[0] as unknown[])[1] as RequestInit;
     expect(init).toMatchObject({ redirect: 'manual' });
   });
 });
+
+describe('ensureMediaHeaderHandle — tenant scoping (RelayOS phase 0.5)', () => {
+  it("refuses another account's private media sample without fetching or uploading", async () => {
+    process.env.META_APP_ID = 'app-1'
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    vi.mocked(uploadResumableMedia).mockClear()
+    try {
+      await expect(
+        ensureMediaHeaderHandle(
+          {
+            header_type: 'image',
+            header_media_url: '/api/storage/chat-media/account-someone-else/secret.jpg',
+          } as never,
+          'tok',
+          'acc-1',
+        ),
+      ).rejects.toThrow()
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(uploadResumableMedia).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})

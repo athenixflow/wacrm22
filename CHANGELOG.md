@@ -26,7 +26,10 @@ and polish.
   `/api/storage/<bucket>/<path>` (signed-in members of the owning account
   only, redirect to a 5-minute signed URL); links sent to Meta, template
   sample fetches and `/api/v1` message listings use short-lived signed
-  URLs. Stored URLs are unchanged — no backfill. Public-API consumers that
+  URLs. Every signature is issued only for objects in the acting account's
+  own storage folder — a link to another account's file is refused (sends
+  return 400, API listings return `null`), so the signer cannot be used to
+  read across tenants. Stored URLs are unchanged — no backfill. Public-API consumers that
   cached old public media URLs must re-fetch the message to get a signed
   URL.
 

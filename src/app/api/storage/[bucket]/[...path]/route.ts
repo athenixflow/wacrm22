@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@supabase/supabase-js'
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { log } from '@/lib/observability/logger'
 import { isPrivateMediaBucket, normaliseObjectPath } from '@/lib/storage/media-url'
-import { BROWSER_REDIRECT_TTL_SECONDS, signStorageObject } from '@/lib/storage/signed-media'
+import {
+  BROWSER_REDIRECT_TTL_SECONDS,
+  isObjectOwnedByAccount,
+  signStorageObject,
+} from '@/lib/storage/signed-media'
 
 // GET /api/storage/<bucket>/<object path>
 //
@@ -20,22 +23,7 @@ import { BROWSER_REDIRECT_TTL_SECONDS, signStorageObject } from '@/lib/storage/s
 // does not confirm whether another tenant's object exists.
 
 const STORAGE_VIEW_LIMIT = { limit: 600, windowMs: 60_000 }
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
 const notFound = () => NextResponse.json({ error: 'Not found' }, { status: 404 })
-
-async function legacyFolderBelongsToAccount(folder: string, accountId: string): Promise<boolean> {
-  if (!UUID.test(folder)) return false
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) return false
-  const { data } = await createClient(url, key, { auth: { persistSession: false } })
-    .from('profiles')
-    .select('account_id')
-    .eq('user_id', folder)
-    .maybeSingle()
-  return data?.account_id === accountId
-}
 
 export async function GET(
   _request: Request,
@@ -52,11 +40,7 @@ export async function GET(
     const limit = await checkRateLimit(`storage-view:${userId}`, STORAGE_VIEW_LIMIT)
     if (!limit.success) return rateLimitResponse(limit)
 
-    const folder = path.split('/')[0]
-    const allowed =
-      folder === `account-${accountId}` ||
-      (bucket === 'flow-media' && (await legacyFolderBelongsToAccount(folder, accountId)))
-    if (!allowed) {
+    if (!(await isObjectOwnedByAccount({ bucket, path }, accountId))) {
       log.warn('storage.access_denied', 'Media request outside the caller account', {
         bucket,
         accountId,
