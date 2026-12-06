@@ -14,11 +14,13 @@
 // under a sensitive-looking key is replaced with "[redacted]" even if a
 // caller passes it by mistake.
 //
-// Server-only: uses node:async_hooks. Do not import from client code.
+// Server-only: uses node:async_hooks (supported by both the Node.js and
+// Edge server runtimes). Do not import from client code. IDs use Web
+// Crypto, not node:crypto, because instrumentation is also compiled for
+// the Edge runtime.
 // ============================================================
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomUUID } from 'node:crypto'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type LogFields = Record<string, unknown>
@@ -50,7 +52,7 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/
  */
 export function requestIdFrom(headers: Headers | null | undefined): string {
   const incoming = headers?.get('x-request-id')?.trim()
-  return incoming && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID()
+  return incoming && REQUEST_ID_PATTERN.test(incoming) ? incoming : globalThis.crypto.randomUUID()
 }
 
 /**
