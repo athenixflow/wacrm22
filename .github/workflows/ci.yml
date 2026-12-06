@@ -4,7 +4,9 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    # relayos/** = RelayOS feature branches, so work is checked before
+    # any PR is opened.
+    branches: [main, 'relayos/**']
 
 # Cancel older CI runs for the same branch when a new commit arrives —
 # saves minutes when someone pushes a stack of fixes to one PR.
