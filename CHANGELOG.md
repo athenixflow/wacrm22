@@ -9,6 +9,31 @@ Versions follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Pre-1.0, `MINOR` bumps cover new modules; `PATCH` bumps cover bug fixes
 and polish.
 
+## [Unreleased] — RelayOS phase 0.5 (stabilise)
+
+No migration required.
+
+### Fixed
+
+- **One bad delivery no longer loses other tenants' messages.** The
+  WhatsApp webhook now processes each change and each inbound message in
+  isolation. Previously a single failure — including one account's
+  access token that could not be decrypted — aborted the rest of Meta's
+  batch, and because Meta had already been acknowledged those events
+  were never redelivered. Messages for an account with an undecryptable
+  token are now stored; only their attachments are skipped.
+- **Template status/quality webhooks are scoped to the owning account(s)**
+  of the WABA the event came from (falls back to the previous behaviour
+  when no account records that WABA id).
+- **Broadcast-recipient delivery statuses are scoped to the account** that
+  owns the phone number the status arrived on.
+
+### Changed
+
+- `src/middleware.ts` renamed to `src/proxy.ts` (Next.js 16 convention);
+  the favicon route no longer uses the deprecated Edge runtime.
+- Test suite now runs on Windows and in paths containing spaces.
+
 ## [0.8.1] — 2026-07-10
 
 Fixes inbound chats fragmenting into multiple threads for the same

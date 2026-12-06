@@ -38,6 +38,24 @@ Estimates are **engineer-weeks for one senior full-stack engineer working with A
 - **4–5**: agent tool call outside grants is refused and audited; approval-required tool waits for human decision; usage/cost attributed per org/workspace/agent.
 - **6**: definition edit doesn't affect running runs; replay never re-sends confirmed steps.
 
+## Phase 0.5 progress (branch `relayos/phase-0.5`)
+
+| Item | Status |
+|---|---|
+| Fork cloned, verified identical to audited ZIP, working branch | ✅ Done |
+| Vitest `@app-messages` alias (Windows/space-in-path) | ✅ Done — 160/160 files load on Windows |
+| `middleware` → `proxy` (Next 16) + drop deprecated Edge runtime on `/icon` | ✅ Done — build has no warnings |
+| Webhook: per-change / per-message isolation; undecryptable token no longer aborts the batch | ✅ Done (+4 tests, proven to fail on old code) |
+| Template status/quality webhooks scoped to the WABA's accounts | ✅ Done (+4 tests) |
+| Broadcast-recipient status scoped via `broadcasts!inner(account_id)` | ✅ Done (+3 tests) |
+| Restrict ciphertext / `key_hash` columns from non-admins | ⏸ **Deferred to Phase 1A** — ~12 routes legitimately read `access_token` with the caller's session (agents sending messages), so a column REVOKE would break messaging. Exposure is ciphertext only (key is server-side). Fix together with moving those reads behind service-role services. |
+| Private media buckets + signed URLs | ⏳ Next — needs D-09 (existing data) for the URL-rewrite migration; touches ~15 files incl. every Meta send path |
+| DB tenant-isolation test harness | ⏳ Blocked — needs Docker locally or permission to push the branch so GitHub Actions runs it |
+| Shared rate limiter | ⏳ Waiting on D-01 (hosting) |
+| Structured logger + env validation | ⏳ Not started (no blockers) |
+| Sentry | ⏳ Needs a Sentry account/DSN |
+| Rebrand | ⏳ Waiting on D-07 |
+
 ## Phase 1 proposal (for approval after this audit)
 
 Start with **0.5** (2–3 weeks), then **1A and 1B in parallel tracks** if two engineers are available, otherwise 1A then 1B. Detailed task breakdown will be produced at the start of each phase per the delivery protocol.

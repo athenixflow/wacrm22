@@ -23,7 +23,9 @@
 | S6 | Non-tenant-scoped status updates (templates, broadcast recipients) | `template-webhook.ts:170`; `broadcast-recipient-webhook.ts` | Medium | Add account filter |
 | S7 | No cross-tenant FK constraints; engine ids unchecked | mig 001/017; `automations/engine.ts create_deal` | Medium | Composite FKs + service validation |
 | S8 | In-memory rate limiting | `src/lib/rate-limit.ts:49` | Medium | Shared store |
-| S9 | Ciphertext/hash readable by all members | `ai_configs_select`, `whatsapp_config_select`, `api_keys_select` | Medium | Column grants/views |
+| S9 | Ciphertext/hash readable by all members | `ai_configs_select`, `whatsapp_config_select`, `api_keys_select` | **Low** (re-assessed in phase 0.5: only AES-256-GCM ciphertext under a server-only key, and non-replayable SHA-256 key hashes) | Column grants/views — **deferred to Phase 1A**: ~12 server routes read `access_token` with the caller's RLS session (agents sending), so the reads must move to service-role services first |
+| S6 | ~~Template / broadcast-recipient status updates not tenant-scoped~~ | — | **Fixed in phase 0.5** | — |
+| S2a | ~~One undecryptable token aborts the whole webhook batch~~ | — | **Fixed in phase 0.5** (durability itself still Phase 1B) | — |
 | S10 | Single encryption key, no rotation | `encryption.ts` | Medium | Keyring with key ids; rotation job |
 | S11 | Outbound DNS-rebinding window; any port | `ssrf.ts`, `deliver.ts`, `openai-compatible.ts` | Medium | Resolve once and pin IP (custom agent/dispatcher); port allowlist |
 | S12 | Automation webhook header secrets in plaintext `step_config` | `automation_steps.step_config` | Medium | Encrypted connection references |
