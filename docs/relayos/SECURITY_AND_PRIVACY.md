@@ -34,6 +34,16 @@
 | S15 | MCP allows `http://` base URL | `mcp-server/src/config.ts` | Low | https except localhost |
 | S16 | Keys survive member removal | `api_keys.created_by ON DELETE SET NULL` | Low | Policy decision D-08 |
 
+## 2a. Secret-exposure review (phase 0.5, 2026-12-06)
+
+| Exposure | Who could exploit it | Verdict | Action |
+|---|---|---|---|
+| Customer media in public buckets (`chat-media`, `flow-media`) | **Anyone holding a URL, unauthenticated** | **Exploitable** | Fixed: authenticated `/api/storage` proxy plus account-scoped signed URLs (signing refuses other accounts' objects); migration 062 makes the buckets private and is applied after deploy once D-09 is confirmed |
+| Encrypted tokens/keys readable by all members (`whatsapp_config`, `ai_configs`, `webhook_endpoints.secret`) | Members of the same account | Not exploitable: AES-256-GCM ciphertext, key server-only | Column-permission redesign in Phase 1A (owner decision) |
+| `api_keys.key_hash` readable by viewers | Members of the same account | Not exploitable (SHA-256 of 256-bit random keys) | Phase 1A |
+| Webhook destination URLs readable by viewers (`automation_steps.step_config.url`, `webhook_endpoints.url`); Zapier/Make-style URLs act as credentials | **Viewers in the same account** | Low: intra-tenant only, requires an authenticated member | Phase 1A: restrict to `agent+`/`admin` with the permission model. Custom webhook *headers* (plaintext in `step_config`) cannot be set from the UI, only via the API |
+| Invite tokens in telemetry (paths like `/join/<token>`) | Anyone with log/Sentry access | Fixed preventively | URL templating in logs, CSP reports and Sentry |
+
 ## 3. Requirements for new work
 
 Every new route: zod validation, `withContext` authorization, workspace-scoped queries, audit on security-relevant actions. Every job: carries workspace id + correlation id + idempotency key; re-establishes context. Every outbound call: timeout, SSRF check for user-supplied URLs, redaction in logs. AI: secrets never in prompts; retrieved/customer content treated as untrusted; tool calls authorised server-side; high-impact tools gated by approval.
