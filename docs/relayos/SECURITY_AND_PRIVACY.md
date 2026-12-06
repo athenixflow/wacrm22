@@ -15,7 +15,7 @@
 
 | ID | Finding | Evidence | Severity | Fix |
 |---|---|---|---|---|
-| S1 | Customer media in **public** buckets | mig 023/039 `chat-media public=TRUE`; mig 016 `flow-media` | High | Private buckets + signed URLs; migrate existing object URLs |
+| S1 | Customer media in **public** buckets | mig 023/039 `chat-media public=TRUE`; mig 016 `flow-media` | High | **Fixed in phase 0.5 (code) — migration 062 pending owner D-09:** authenticated `/api/storage` proxy + signed URLs for Meta/API; stored URLs converted at the edge (no backfill). `avatars` intentionally stays public |
 | S2 | Non-durable webhook processing; one bad tenant token aborts batch | `webhook/route.ts:282, :399` | High | try/catch per entry now; outbox + worker in Phase 1/6 |
 | S3 | No DB-level isolation tests | mig 034 header | High | pgTAP/integration harness in CI |
 | S4 | Browser queries rely on RLS-only scoping (breaks with multi-membership) | e.g. `contacts/page.tsx`, `conversation-list.tsx` | High (latent) | Explicit workspace filters before enabling multi-membership |

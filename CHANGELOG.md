@@ -11,9 +11,24 @@ and polish.
 
 ## [Unreleased] — RelayOS phase 0.5 (stabilise)
 
-> **Migration recommended:** apply `supabase/migrations/061_shared_rate_limit.sql`.
-> Until it is applied the app logs `rate_limit.shared_store_unavailable`
-> and keeps the previous per-instance limiting, so deploying first is safe.
+> **Migrations:** apply `061_shared_rate_limit.sql` (any time — until it
+> is applied the app logs `rate_limit.shared_store_unavailable` and keeps
+> per-instance limiting) and `062_private_customer_media.sql` (**only after
+> this release is deployed** — the release works with the media buckets
+> public or private, but older releases need them public).
+
+### Security
+
+- **Customer media is no longer publicly readable.** `chat-media` and
+  `flow-media` were public buckets, so anyone holding a media URL could
+  download customers' photos, documents and voice notes without signing
+  in. Migration 062 makes them private. The inbox loads media through
+  `/api/storage/<bucket>/<path>` (signed-in members of the owning account
+  only, redirect to a 5-minute signed URL); links sent to Meta, template
+  sample fetches and `/api/v1` message listings use short-lived signed
+  URLs. Stored URLs are unchanged — no backfill. Public-API consumers that
+  cached old public media URLs must re-fetch the message to get a signed
+  URL.
 
 ### Added
 

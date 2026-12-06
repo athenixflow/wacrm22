@@ -180,6 +180,14 @@ BEGIN
   END IF;
   DELETE FROM public.rate_limit_buckets WHERE key = 'ci-verify-061';
 
+  -- 062: customer media buckets are private (public buckets bypass RLS).
+  IF EXISTS (
+    SELECT 1 FROM storage.buckets
+    WHERE id IN ('chat-media', 'flow-media') AND public IS NOT FALSE
+  ) THEN
+    RAISE EXCEPTION 'chat-media / flow-media are public — migration 062 did not apply (or 016/023/039 were re-run after it)';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

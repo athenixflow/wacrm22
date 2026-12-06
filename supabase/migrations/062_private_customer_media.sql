@@ -1,0 +1,51 @@
+-- ============================================================
+-- 062_private_customer_media.sql — make customer media private
+--                                   (RelayOS phase 0.5)
+--
+-- The problem
+--
+--   `chat-media` (migrations 023 / 039) and `flow-media` (016) were
+--   PUBLIC buckets. Storage serves public buckets at
+--   /storage/v1/object/public/<bucket>/<path> WITHOUT evaluating RLS, so
+--   the read policies added in migration 043 never applied there: any
+--   holder of a URL — forwarded link, browser history, log line, proxy
+--   cache — could fetch customers' photos, documents and voice notes
+--   indefinitely, without signing in. Inbound media mirrors use
+--   predictable paths (account-<uuid>/inbound/<meta-media-id>-…).
+--
+-- The fix
+--
+--   Flip both buckets to private. The application (same release) no
+--   longer depends on public URLs:
+--     - the browser loads media through /api/storage/<bucket>/<path>,
+--       which checks account membership and redirects to a 5-minute
+--       signed URL;
+--     - links handed to Meta (media sends, template headers), template
+--       sample fetches and public-API message listings are signed
+--       server-side (src/lib/storage/signed-media.ts).
+--   Stored URLs on messages / templates / flow nodes are NOT rewritten:
+--   every consumer converts at the edge, so no backfill is needed.
+--
+-- Deploy order: ship the application release FIRST, then apply this
+-- migration. The release works with the buckets public or private;
+-- applying this migration before the release would break media display
+-- and sending until the release is live.
+--
+-- Not changed: `avatars` stays public (profile pictures, low
+-- sensitivity, rendered on the members page).
+--
+-- WARNING: migrations 016, 023 and 039 UPSERT these buckets with
+-- `public = TRUE`. Re-running any of them by hand after this migration
+-- would make the buckets public again; re-apply this file afterwards.
+-- supabase/ci/verify-schema.sql asserts the final state on every replay.
+--
+-- Rollback (restores the previous exposure):
+--   UPDATE storage.buckets SET public = TRUE
+--   WHERE id IN ('chat-media', 'flow-media');
+-- Idempotent.
+-- ============================================================
+
+UPDATE storage.buckets
+SET public = FALSE
+WHERE id IN ('chat-media', 'flow-media')
+  AND public IS DISTINCT FROM FALSE;

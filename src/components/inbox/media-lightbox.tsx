@@ -27,6 +27,7 @@ import {
 import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
 import { downloadMediaMessage } from "@/lib/media/download";
 import { galleryIndexOf, type MediaGalleryItem } from "@/lib/media/gallery";
+import { toDisplayMediaUrl } from "@/lib/storage/media-url";
 
 /**
  * Full-size viewer for the images and videos in the open conversation
@@ -150,7 +151,7 @@ export function MediaLightbox({
               />
             )}
             <a
-              href={item.url}
+              href={toDisplayMediaUrl(item.url)}
               target="_blank"
               rel="noopener noreferrer"
               aria-label={t("openOriginal")}
@@ -179,7 +180,7 @@ export function MediaLightbox({
           ) : (
             <video
               // Plain URL, never a blob — the player should stream.
-              src={item.url}
+              src={toDisplayMediaUrl(item.url)}
               controls
               preload="metadata"
               className={cn(MEDIA_MAX_HEIGHT, "max-w-full rounded-lg")}

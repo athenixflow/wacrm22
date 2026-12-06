@@ -11,6 +11,7 @@
 
 import { isBusinessScopedUserId } from './wa-identity'
 import { getT } from '@/lib/i18n/translate'
+import { META_SEND_URL_TTL_SECONDS, signStorageMediaUrl } from '@/lib/storage/signed-media'
 
 const ti = getT('Validation.interactive')
 
@@ -458,7 +459,11 @@ export async function sendMediaMessage(
   // Audio accepts neither caption nor filename per Meta's spec — adding
   // either yields a 400. image/video/document accept a caption; only
   // document accepts a filename.
-  const media: Record<string, unknown> = { link }
+  // Our private media (chat-media / flow-media) is not publicly
+  // fetchable; hand Meta a short-lived signed URL instead. Other URLs
+  // pass through unchanged.
+  const fetchableLink = await signStorageMediaUrl(link, META_SEND_URL_TTL_SECONDS)
+  const media: Record<string, unknown> = { link: fetchableLink }
   if (caption && kind !== 'audio') media.caption = caption
   if (kind === 'document' && filename) media.filename = filename
 
@@ -555,12 +560,22 @@ export async function sendTemplateMessage(
   }
 
   if (template) {
+    // The header media link Meta will fetch: the caller's override, else
+    // the template's stored URL. Private storage media is signed here;
+    // passing the result as the override keeps buildSendComponents'
+    // precedence unchanged. A media id needs no link.
+    const headerLink = messageParams?.headerMediaId
+      ? undefined
+      : (messageParams?.headerMediaUrl ?? template.header_media_url ?? undefined)
+    const headerMediaUrl = headerLink
+      ? await signStorageMediaUrl(headerLink, META_SEND_URL_TTL_SECONDS)
+      : messageParams?.headerMediaUrl
     const components = buildSendComponents(template, {
       // Legacy callers pass body values in `params`; fold them into
       // `messageParams.body` so the new path covers them too.
       body: messageParams?.body ?? params,
       headerText: messageParams?.headerText,
-      headerMediaUrl: messageParams?.headerMediaUrl,
+      headerMediaUrl,
       headerMediaId: messageParams?.headerMediaId,
       buttonParams: messageParams?.buttonParams,
     })

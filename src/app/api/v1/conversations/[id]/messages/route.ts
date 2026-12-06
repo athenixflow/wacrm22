@@ -13,7 +13,33 @@ import {
   keysetFilter,
   buildPage,
 } from '@/lib/api/v1/pagination';
-import { serializeMessage } from '@/lib/api/v1/conversations';
+import { serializeMessage, type ApiMessage } from '@/lib/api/v1/conversations';
+import {
+  API_RESPONSE_URL_TTL_SECONDS,
+  signStorageMediaUrl,
+} from '@/lib/storage/signed-media';
+import { log } from '@/lib/observability/logger';
+
+/**
+ * API clients hold an API key, not a browser session, so private media
+ * (chat-media / flow-media) is returned as a short-lived signed URL.
+ * Signing failures keep the stored URL rather than failing the page.
+ */
+async function withFetchableMedia(message: ApiMessage): Promise<ApiMessage> {
+  if (!message.media_url) return message;
+  try {
+    return {
+      ...message,
+      media_url: await signStorageMediaUrl(message.media_url, API_RESPONSE_URL_TTL_SECONDS),
+    };
+  } catch (error) {
+    log.warn('api.media_sign_failed', 'Could not sign media URL for API response', {
+      messageId: message.id,
+      error,
+    });
+    return message;
+  }
+}
 import type { Message } from '@/types';
 
 export async function GET(
@@ -56,7 +82,9 @@ export async function GET(
       limit
     );
     return okList(
-      items.map((m) => serializeMessage(m as unknown as Message)),
+      await Promise.all(
+        items.map((m) => withFetchableMedia(serializeMessage(m as unknown as Message)))
+      ),
       nextCursor
     );
   } catch (err) {
