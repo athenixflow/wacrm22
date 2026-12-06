@@ -15,6 +15,7 @@ import {
 import { ArrowLeft, ArrowRight, Eye, ImageIcon, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { extractTemplateVariables } from '@/lib/whatsapp/template-validators';
+import { toDisplayMediaUrl } from '@/lib/storage/media-url';
 
 type VariableType = 'static' | 'field' | 'custom_field';
 
@@ -276,7 +277,7 @@ export function Step3Personalize({
             headerMediaUrl.trim() && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={headerMediaUrl.trim()}
+                src={toDisplayMediaUrl(headerMediaUrl.trim())}
                 alt={t('personalize.headerPreviewAlt')}
                 className="mt-3 max-h-40 rounded-lg border border-border object-contain"
               />

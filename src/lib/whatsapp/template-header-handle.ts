@@ -3,6 +3,10 @@ import { MEDIA_HEADER_SPECS, isMediaHeaderKind } from '@/lib/whatsapp/media-head
 import type { TemplatePayload } from '@/lib/whatsapp/template-validators'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
 import { getT } from '@/lib/i18n/translate'
+import { signStorageMediaUrl } from '@/lib/storage/signed-media'
+
+/** Long enough for the one server-side fetch below. */
+const SAMPLE_FETCH_TTL_SECONDS = 120
 
 /**
  * Meta requires an `example.header_handle` (from the Resumable Upload
@@ -28,6 +32,8 @@ const unreachableMessage = () => t('headerUrlUnreachable')
 export async function ensureMediaHeaderHandle(
   payload: TemplatePayload,
   accessToken: string,
+  /** The template's account: only its own private media may be signed. */
+  accountId: string,
 ): Promise<void> {
   const kind = payload.header_type
   if (!isMediaHeaderKind(kind)) return
@@ -47,7 +53,22 @@ export async function ensureMediaHeaderHandle(
   // link-local / reserved address. Same guard as the two other
   // outbound-fetch call sites (see lib/webhooks/ssrf.ts) — matching the
   // unreachable-host message keeps the failure from being an oracle.
-  if (!(await isDeliverableUrl(payload.header_media_url))) {
+  // Our own uploads live in a private bucket: fetch them through a
+  // short-lived signed URL (still a public Supabase host, so the SSRF
+  // guard below applies unchanged). Other links pass through.
+  let sampleUrl: string
+  try {
+    sampleUrl = await signStorageMediaUrl(
+      payload.header_media_url,
+      SAMPLE_FETCH_TTL_SECONDS,
+      accountId,
+    )
+  } catch {
+    // Another account's object (or a signing failure): same message as
+    // an unreachable URL, so this is not an existence oracle.
+    throw new Error(unreachableMessage())
+  }
+  if (!(await isDeliverableUrl(sampleUrl))) {
     throw new Error(unreachableMessage())
   }
 
@@ -55,7 +76,7 @@ export async function ensureMediaHeaderHandle(
   // a manually-pasted public link).
   let res: Response
   try {
-    res = await fetch(payload.header_media_url, {
+    res = await fetch(sampleUrl, {
       // Do NOT follow redirects — a public URL could 3xx-bounce to an
       // internal address, defeating the guard above. Bound the request so
       // a hung host can't tie up the template-submit handler.

@@ -530,3 +530,26 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
     );
   });
 });
+
+describe('sendMessageToConversation — private media ownership (RelayOS phase 0.5)', () => {
+  it("maps a refused cross-account media link to 400, not a 502 'Meta error', and stores nothing", async () => {
+    const captured: CapturedWrites = {};
+    const { sendMediaMessage } = await import('@/lib/whatsapp/meta-api');
+    const { MediaOwnershipError } = await import('@/lib/storage/signed-media');
+    vi.mocked(sendMediaMessage).mockRejectedValueOnce(new MediaOwnershipError());
+
+    const err = await sendMessageToConversation(sendPathDb([], captured), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'image',
+      mediaUrl: '/api/storage/chat-media/account-someone-else/secret.jpg',
+    }).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(SendMessageError);
+    expect(err).toMatchObject({ code: 'media_not_found', status: 400 });
+    expect(captured.message).toBeUndefined();
+    // Passed the account through so the signer can enforce ownership.
+    expect(vi.mocked(sendMediaMessage)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ accountId: 'acct-1' })
+    );
+  });
+});

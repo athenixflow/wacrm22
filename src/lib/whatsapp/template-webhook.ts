@@ -20,11 +20,18 @@
  * button (the legacy fallback, intentionally preserved).
  *
  * ─── Multi-tenant note ────────────────────────────────────────────
- * `meta_template_id` is globally unique per WABA — the lookup doesn't
- * filter by user_id. If two wacrm tenants somehow ended up with the
- * same id (impossible in practice, but a theoretical race during
- * cross-tenant moves), the handler updates both rows and logs a
- * warning so operators can investigate.
+ * The WABA id on the webhook entry is resolved to its owning
+ * account(s) via `whatsapp_config.waba_id` ONCE per change, and the
+ * status / quality UPDATE is scoped to those accounts. Without that
+ * scope, any tenant could create a `message_templates` row carrying
+ * another tenant's `meta_template_id` and receive that tenant's
+ * status / rejection reason (RelayOS phase 0.5).
+ *
+ * `waba_id` is optional when connecting WhatsApp, so if no config
+ * matches the WABA (or the entry carries no WABA id) the update falls
+ * back to matching on `meta_template_id` alone — the previous
+ * behaviour — rather than dropping the event. If that unscoped update
+ * hits more than one row it is logged for investigation.
  *
  * ─── Unknown templates (issue #534) ───────────────────────────────
  * A template created directly in Meta Business Manager has no local
@@ -94,6 +101,56 @@ const STUB_BODY_TEXT = ''
 const DEFAULT_TEMPLATE_LANGUAGE = 'en_US'
 /** Postgres unique_violation — the row appeared between our UPDATE and INSERT. */
 const PG_UNIQUE_VIOLATION = '23505'
+
+type ConfigOwner = { account_id: string; user_id: string }
+
+/**
+ * Who owns the WABA a template event came from.
+ *   - `none`:  no WABA id on the entry — nothing to resolve.
+ *   - `error`: the whatsapp_config lookup failed.
+ *   - `ok`:    the matching config rows (possibly empty).
+ */
+type WabaOwners =
+  | { kind: 'none' }
+  | { kind: 'error'; message: string }
+  | { kind: 'ok'; rows: ConfigOwner[] }
+
+async function resolveWabaOwners(
+  supabase: SupabaseClient,
+  wabaId: string | undefined,
+): Promise<WabaOwners> {
+  if (!wabaId) return { kind: 'none' }
+  const { data, error } = await supabase
+    .from('whatsapp_config')
+    .select('account_id, user_id')
+    .eq('waba_id', wabaId)
+  if (error) return { kind: 'error', message: error.message }
+  return { kind: 'ok', rows: (data ?? []) as ConfigOwner[] }
+}
+
+/** Account ids to scope an UPDATE to, or null for the unscoped fallback. */
+function scopeAccountIds(owners: WabaOwners): string[] | null {
+  return owners.kind === 'ok' && owners.rows.length > 0
+    ? owners.rows.map((r) => r.account_id)
+    : null
+}
+
+/**
+ * UPDATE message_templates for one meta_template_id, restricted to the
+ * WABA's owning accounts when they are known.
+ */
+function updateTemplateRows(
+  supabase: SupabaseClient,
+  metaTemplateId: string,
+  update: Record<string, unknown>,
+  accountIds: string[] | null,
+) {
+  const query = supabase
+    .from('message_templates')
+    .update(update)
+    .eq('meta_template_id', metaTemplateId)
+  return (accountIds ? query.in('account_id', accountIds) : query).select('id')
+}
 
 /**
  * Dispatch a single change record to the matching handler. Returns
@@ -167,11 +224,12 @@ async function handleStatusUpdate(
     update.submission_error = null
   }
 
-  const { data, error } = await supabase
-    .from('message_templates')
-    .update(update)
-    .eq('meta_template_id', metaTemplateId)
-    .select('id')
+  const owners = await resolveWabaOwners(supabase, wabaId)
+  const accountIds = scopeAccountIds(owners)
+  const runUpdate = () =>
+    updateTemplateRows(supabase, metaTemplateId, update, accountIds)
+
+  const { data, error } = await runUpdate()
 
   if (error) {
     console.error(
@@ -188,13 +246,9 @@ async function handleStatusUpdate(
       name: value.message_template_name,
       language: value.message_template_language,
       wabaId,
+      owners,
       fields: update,
-      retryUpdate: () =>
-        supabase
-          .from('message_templates')
-          .update(update)
-          .eq('meta_template_id', metaTemplateId)
-          .select('id'),
+      retryUpdate: runUpdate,
       supabase,
     })
     return
@@ -230,12 +284,10 @@ async function handleQualityUpdate(
       : null
 
   const update = { quality_score: score }
+  const owners = await resolveWabaOwners(supabase, wabaId)
+  const accountIds = scopeAccountIds(owners)
   const runUpdate = () =>
-    supabase
-      .from('message_templates')
-      .update(update)
-      .eq('meta_template_id', metaTemplateId)
-      .select('id')
+    updateTemplateRows(supabase, metaTemplateId, update, accountIds)
 
   const { data, error } = await runUpdate()
 
@@ -257,6 +309,7 @@ async function handleQualityUpdate(
       name: value.message_template_name,
       language: value.message_template_language,
       wabaId,
+      owners,
       fields: update,
       retryUpdate: runUpdate,
       supabase,
@@ -271,6 +324,8 @@ interface StubParams {
   name: string | undefined
   language: string | undefined
   wabaId: string | undefined
+  /** Result of the single per-change WABA → account lookup. */
+  owners: WabaOwners
   /** Event-derived columns (status / rejection_reason / quality_score). */
   fields: Record<string, unknown>
   /** Re-runs the original UPDATE if the INSERT loses a race. */
@@ -311,19 +366,14 @@ async function createStubForUnknownTemplate(p: StubParams): Promise<void> {
     return
   }
 
-  const { data: configs, error: configError } = await supabase
-    .from('whatsapp_config')
-    .select('account_id, user_id')
-    .eq('waba_id', wabaId)
-
-  if (configError) {
+  if (p.owners.kind === 'error') {
     console.error(
       `[template-webhook] ${kind} for unknown template ${where} — whatsapp_config lookup failed:`,
-      configError.message,
+      p.owners.message,
     )
     return
   }
-  const rows = (configs ?? []) as { account_id: string; user_id: string }[]
+  const rows = p.owners.kind === 'ok' ? p.owners.rows : []
   if (rows.length !== 1) {
     console.warn(
       `[template-webhook] ${kind} for unknown template ${where} — ${rows.length === 0 ? 'no' : rows.length} whatsapp_config rows match that WABA id; not creating a stub. Run "Sync from Meta" for the owning account.`,

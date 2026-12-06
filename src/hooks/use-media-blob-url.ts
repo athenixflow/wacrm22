@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { isProxiedMediaUrl, loadMediaBlob } from "@/lib/media/blob-cache";
+import { toDisplayMediaUrl } from "@/lib/storage/media-url";
 
 export type MediaLoadStatus = "idle" | "loading" | "ready" | "error";
 
@@ -30,7 +31,10 @@ interface ResolvedMedia {
  * Only use this for images. Video and audio must keep their plain URL so
  * the element streams instead of buffering up to 16 MB before it plays.
  */
-export function useMediaBlobUrl(url: string | undefined): MediaBlobUrlState {
+export function useMediaBlobUrl(rawUrl: string | undefined): MediaBlobUrlState {
+  // Private storage media (chat-media / flow-media) loads through the
+  // authenticated /api/storage route; other URLs are unchanged.
+  const url = toDisplayMediaUrl(rawUrl);
   const [resolved, setResolved] = useState<ResolvedMedia | null>(null);
 
   useEffect(() => {

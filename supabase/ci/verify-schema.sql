@@ -163,6 +163,51 @@ BEGIN
     RAISE EXCEPTION 'anon can execute dashboard_overview — migration 059 grants are wrong';
   END IF;
 
+  -- 061: the shared rate limiter exists, is server-only, and counts.
+  IF to_regprocedure('public.rate_limit_hit(text,integer,integer)') IS NULL THEN
+    RAISE EXCEPTION 'rate_limit_hit is missing — migration 061 did not apply';
+  END IF;
+  IF has_function_privilege('anon', 'public.rate_limit_hit(text,integer,integer)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.rate_limit_hit(text,integer,integer)', 'EXECUTE')
+     OR has_table_privilege('authenticated', 'public.rate_limit_buckets', 'SELECT')
+  THEN
+    RAISE EXCEPTION 'rate limiter is reachable by client roles — migration 061 grants are wrong';
+  END IF;
+  IF (SELECT allowed FROM public.rate_limit_hit('ci-verify-061', 1, 60000)) IS NOT TRUE
+     OR (SELECT allowed FROM public.rate_limit_hit('ci-verify-061', 1, 60000)) IS NOT FALSE
+  THEN
+    RAISE EXCEPTION 'rate_limit_hit does not enforce its limit — migration 061 is wrong';
+  END IF;
+  DELETE FROM public.rate_limit_buckets WHERE key = 'ci-verify-061';
+
+  -- 062: customer media buckets are private (public buckets bypass RLS).
+  IF EXISTS (
+    SELECT 1 FROM storage.buckets
+    WHERE id IN ('chat-media', 'flow-media') AND public IS NOT FALSE
+  ) THEN
+    RAISE EXCEPTION 'chat-media / flow-media are public — migration 062 did not apply (or 016/023/039 were re-run after it)';
+  END IF;
+
+  -- 063: API-role privileges are explicit, not inherited from platform
+  -- defaults (new Supabase projects no longer grant them).
+  IF NOT has_table_privilege('authenticated', 'public.contacts', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.contacts', 'INSERT')
+     OR NOT has_table_privilege('service_role', 'public.contacts', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.messages', 'INSERT')
+  THEN
+    RAISE EXCEPTION 'API roles lack table privileges — migration 063 did not apply';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.pending_message_statuses', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.rate_limit_buckets', 'SELECT')
+  THEN
+    RAISE EXCEPTION 'server-only tables are readable by authenticated — migration 063 is wrong';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.notifications', 'UPDATE')
+     OR NOT has_column_privilege('authenticated', 'public.notifications', 'read_at', 'UPDATE')
+  THEN
+    RAISE EXCEPTION 'notifications UPDATE must be limited to read_at (migration 027) — migration 063 is wrong';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

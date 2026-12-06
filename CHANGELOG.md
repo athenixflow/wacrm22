@@ -9,6 +9,86 @@ Versions follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Pre-1.0, `MINOR` bumps cover new modules; `PATCH` bumps cover bug fixes
 and polish.
 
+## [Unreleased] — RelayOS phase 0.5 (stabilise)
+
+> **Migrations:** apply `063_explicit_table_grants.sql` (any time; required
+> on any Supabase project created after 2026-05-30, harmless on older
+> ones), `061_shared_rate_limit.sql` (any time — until it
+> is applied the app logs `rate_limit.shared_store_unavailable` and keeps
+> per-instance limiting) and `062_private_customer_media.sql` (**only after
+> this release is deployed** — the release works with the media buckets
+> public or private, but older releases need them public).
+
+### Fixed (database)
+
+- **The app no longer depends on Supabase's old default table privileges.**
+  Projects created since 2026-05-30 do not grant table access to API roles
+  automatically, so a new project built from these migrations denied every
+  query. Migration 063 grants exactly what the RLS policies allow
+  (`authenticated`), full access for `service_role`, nothing for `anon`.
+- **Database tenant-isolation tests** (pgTAP, `supabase/tests/`) now run in
+  CI on every migration change.
+
+### Security
+
+- **Customer media is no longer publicly readable.** `chat-media` and
+  `flow-media` were public buckets, so anyone holding a media URL could
+  download customers' photos, documents and voice notes without signing
+  in. Migration 062 makes them private. The inbox loads media through
+  `/api/storage/<bucket>/<path>` (signed-in members of the owning account
+  only, redirect to a 5-minute signed URL); links sent to Meta, template
+  sample fetches and `/api/v1` message listings use short-lived signed
+  URLs. Every signature is issued only for objects in the acting account's
+  own storage folder — a link to another account's file is refused (sends
+  return 400, API listings return `null`), so the signer cannot be used to
+  read across tenants. Stored URLs are unchanged — no backfill. Public-API consumers that
+  cached old public media URLs must re-fetch the message to get a signed
+  URL.
+
+### Added
+
+- **Rate limits now hold across instances.** Counters live in Postgres
+  (`rate_limit_hit`, migration 061) instead of each process's memory,
+  so multi-instance / serverless deploys no longer multiply every limit.
+  Bucket keys are SHA-256 hashed (no raw IPs or user ids stored).
+- **Startup configuration check.** A production server refuses to start
+  with missing or malformed required variables and logs which ones
+  (names only, never values).
+- **Structured, redacted JSON logs with request correlation ids**, starting
+  with the WhatsApp webhook; `onRequestError` logs every server error.
+- **Sentry error monitoring** (server, edge, browser, global error page;
+  caught-and-logged errors are forwarded too), separated into
+  `development` / `staging` / `production` environments, with strict
+  scrubbing — no user info, cookies, bodies, query strings or local
+  variables; sensitive keys redacted. Disabled until `SENTRY_DSN` /
+  `NEXT_PUBLIC_SENTRY_DSN` are set (see `.env.local.example`).
+- **CSP violation reporting.** The (still report-only) Content-Security-Policy
+  now sends violations to `/api/csp-report`, logged as `csp.violation` with
+  query strings and paths stripped, so the policy can be enforced once the
+  logs are clean. Production no longer allows `'unsafe-eval'`, and plugins
+  are blocked (`object-src 'none'`).
+
+### Fixed
+
+- **One bad delivery no longer loses other tenants' messages.** The
+  WhatsApp webhook now processes each change and each inbound message in
+  isolation. Previously a single failure — including one account's
+  access token that could not be decrypted — aborted the rest of Meta's
+  batch, and because Meta had already been acknowledged those events
+  were never redelivered. Messages for an account with an undecryptable
+  token are now stored; only their attachments are skipped.
+- **Template status/quality webhooks are scoped to the owning account(s)**
+  of the WABA the event came from (falls back to the previous behaviour
+  when no account records that WABA id).
+- **Broadcast-recipient delivery statuses are scoped to the account** that
+  owns the phone number the status arrived on.
+
+### Changed
+
+- `src/middleware.ts` renamed to `src/proxy.ts` (Next.js 16 convention);
+  the favicon route no longer uses the deprecated Edge runtime.
+- Test suite now runs on Windows and in paths containing spaces.
+
 ## [0.8.1] — 2026-07-10
 
 Fixes inbound chats fragmenting into multiple threads for the same

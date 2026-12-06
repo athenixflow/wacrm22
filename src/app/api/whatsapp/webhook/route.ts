@@ -32,6 +32,7 @@ import {
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
 import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
+import { log, requestIdFrom, withRequestContext } from '@/lib/observability/logger'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -279,15 +280,24 @@ export async function POST(request: Request) {
   // (see issue #301). `after()` hands the callback to the runtime, which
   // keeps the function alive until it resolves (within the route's
   // maxDuration).
-  after(async () => {
-    try {
-      await processWebhook(body)
-    } catch (error) {
-      console.error('Error processing webhook:', error)
-    }
-  })
+  // Correlation id for every log line this delivery produces. Entered
+  // inside the after() callback so it holds regardless of how the
+  // runtime schedules that callback.
+  const requestId = requestIdFrom(request.headers)
+  after(() =>
+    withRequestContext(requestId, async () => {
+      try {
+        await processWebhook(body)
+      } catch (error) {
+        log.error('webhook.processing_failed', 'Error processing webhook', { error })
+      }
+    })
+  )
 
-  return NextResponse.json({ status: 'received' }, { status: 200 })
+  return NextResponse.json(
+    { status: 'received' },
+    { status: 200, headers: { 'x-request-id': requestId } }
+  )
 }
 
 async function resolveAccountForPhoneNumber(
@@ -320,105 +330,161 @@ function metaTimestampToIso(timestamp: string): string | null {
 async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
   if (!body.entry) return
 
+  // One Meta delivery can batch changes for several phone numbers — and
+  // therefore several tenants. Meta has already received its 200, so it
+  // will never redeliver: a throw here must not take the *other* changes
+  // in the batch down with it. Isolate each change; log enough to locate
+  // it (phone_number_id / field), never message content.
   for (const entry of body.entry) {
-    for (const change of entry.changes) {
-      // Template-lifecycle events (status / quality / components
-      // updates from Meta) come in on a different change.field and
-      // have a different value shape — route them through the
-      // dedicated handler. Skip the messaging branches below so we
-      // don't try to read message-shaped fields off a template event.
-      // `entry.id` is the WABA id for template events — the handler
-      // needs it to resolve the owning account when the template has
-      // no local row yet (#534).
-      if (isTemplateWebhookField(change.field)) {
-        await handleTemplateWebhookChange(
+    for (const change of entry.changes ?? []) {
+      try {
+        await processChange(entry, change)
+      } catch (error) {
+        log.error(
+          'webhook.change_failed',
+          'Failed to process change; continuing with the rest of the batch',
           {
             field: change.field,
-            value: change.value as unknown,
-            wabaId: entry.id,
-          },
-          supabaseAdmin(),
-        )
-        continue
-      }
-
-      const value = change.value
-
-      // Handle status updates
-      if (value.statuses) {
-        const statusAccountId = await resolveAccountForPhoneNumber(
-          value.metadata?.phone_number_id
-        )
-        for (const status of value.statuses) {
-          await handleStatusUpdate(status, statusAccountId)
-        }
-      }
-
-      // Handle incoming messages
-      if (!value.messages || !value.contacts) continue
-
-      const phoneNumberId = value.metadata.phone_number_id
-
-      // Find user's config by phone_number_id. `.single()` returns
-      // PGRST116 for both 0 rows AND ≥2 rows — distinguish them so
-      // operators see the real cause in logs. ≥2 rows shouldn't happen
-      // post-migration 013 (UNIQUE constraint), but a row created
-      // before the constraint, or a race, would still surface here.
-      const { data: configRows, error: configError } = await supabaseAdmin()
-        .from('whatsapp_config')
-        .select('*')
-        .eq('phone_number_id', phoneNumberId)
-
-      if (configError) {
-        console.error(
-          'Error fetching whatsapp_config for phone_number_id:',
-          phoneNumberId,
-          configError
-        )
-        continue
-      }
-
-      if (!configRows || configRows.length === 0) {
-        console.error('No config found for phone_number_id:', phoneNumberId)
-        continue
-      }
-
-      if (configRows.length > 1) {
-        console.error(
-          `Multiple configs (${configRows.length}) found for phone_number_id:`,
-          phoneNumberId,
-          '— inbound message dropped. Resolve duplicates so each number maps to a single account.',
-          'Account owners:',
-          configRows.map((r: { account_id: string; user_id: string }) => `${r.account_id} (admin ${r.user_id})`)
-        )
-        continue
-      }
-
-      const config = configRows[0]
-
-      const decryptedAccessToken = decrypt(config.access_token)
-
-      for (let i = 0; i < value.messages.length; i++) {
-        const message = value.messages[i]
-        const contact = value.contacts[i] || value.contacts[0]
-
-        await processMessage(
-          message,
-          contact,
-          // Tenancy — drives every contact / conversation lookup
-          // and the engines' active-row dispatch.
-          config.account_id,
-          // Audit / sender-of-record — used as the user_id on row
-          // inserts that need it for NOT NULL FK compliance. Always
-          // the admin who saved the WhatsApp config.
-          config.user_id,
-          decryptedAccessToken,
-          // Default ON: the column is NOT NULL DEFAULT TRUE, but a row
-          // read before migration 039 lands would have it undefined,
-          // and losing attachments is the failure mode worth avoiding.
-          config.mirror_inbound_media !== false
+            phoneNumberId: change.value?.metadata?.phone_number_id,
+            error,
+          }
         )
       }
+    }
+  }
+}
+
+/**
+ * Decrypt a tenant's stored access token without letting a corrupt or
+ * wrong-key ciphertext abort processing. Returns null on failure — the
+ * token is only needed to fetch inbound media, so text, statuses and
+ * the downstream engines still run.
+ */
+function safeDecryptAccessToken(ciphertext: string, accountId: string): string | null {
+  try {
+    return decrypt(ciphertext)
+  } catch (error) {
+    log.error(
+      'webhook.token_decrypt_failed',
+      'Could not decrypt WhatsApp access token; storing messages without media. Re-save the WhatsApp settings for this account.',
+      { accountId, error }
+    )
+    return null
+  }
+}
+
+async function processChange(
+  entry: WhatsAppWebhookEntry,
+  change: WhatsAppWebhookEntry['changes'][number]
+) {
+  // Template-lifecycle events (status / quality / components
+  // updates from Meta) come in on a different change.field and
+  // have a different value shape — route them through the
+  // dedicated handler. Skip the messaging branches below so we
+  // don't try to read message-shaped fields off a template event.
+  // `entry.id` is the WABA id for template events — the handler
+  // needs it to resolve the owning account when the template has
+  // no local row yet (#534).
+  if (isTemplateWebhookField(change.field)) {
+    await handleTemplateWebhookChange(
+      {
+        field: change.field,
+        value: change.value as unknown,
+        wabaId: entry.id,
+      },
+      supabaseAdmin(),
+    )
+    return
+  }
+
+  const value = change.value
+
+  // Handle status updates
+  if (value.statuses) {
+    const statusAccountId = await resolveAccountForPhoneNumber(
+      value.metadata?.phone_number_id
+    )
+    for (const status of value.statuses) {
+      await handleStatusUpdate(status, statusAccountId)
+    }
+  }
+
+  // Handle incoming messages
+  if (!value.messages || !value.contacts) return
+
+  const phoneNumberId = value.metadata.phone_number_id
+
+  // Find user's config by phone_number_id. `.single()` returns
+  // PGRST116 for both 0 rows AND ≥2 rows — distinguish them so
+  // operators see the real cause in logs. ≥2 rows shouldn't happen
+  // post-migration 013 (UNIQUE constraint), but a row created
+  // before the constraint, or a race, would still surface here.
+  const { data: configRows, error: configError } = await supabaseAdmin()
+    .from('whatsapp_config')
+    .select('*')
+    .eq('phone_number_id', phoneNumberId)
+
+  if (configError) {
+    console.error(
+      'Error fetching whatsapp_config for phone_number_id:',
+      phoneNumberId,
+      configError
+    )
+    return
+  }
+
+  if (!configRows || configRows.length === 0) {
+    console.error('No config found for phone_number_id:', phoneNumberId)
+    return
+  }
+
+  if (configRows.length > 1) {
+    console.error(
+      `Multiple configs (${configRows.length}) found for phone_number_id:`,
+      phoneNumberId,
+      '— inbound message dropped. Resolve duplicates so each number maps to a single account.',
+      'Account owners:',
+      configRows.map((r: { account_id: string; user_id: string }) => `${r.account_id} (admin ${r.user_id})`)
+    )
+    return
+  }
+
+  const config = configRows[0]
+
+  const decryptedAccessToken = safeDecryptAccessToken(
+    config.access_token,
+    config.account_id
+  )
+
+  for (let i = 0; i < value.messages.length; i++) {
+    const message = value.messages[i]
+    const contact = value.contacts[i] || value.contacts[0]
+
+    // Isolate each message too: one bad message must not drop the
+    // ones after it in the same change.
+    try {
+      await processMessage(
+        message,
+        contact,
+        // Tenancy — drives every contact / conversation lookup
+        // and the engines' active-row dispatch.
+        config.account_id,
+        // Audit / sender-of-record — used as the user_id on row
+        // inserts that need it for NOT NULL FK compliance. Always
+        // the admin who saved the WhatsApp config.
+        config.user_id,
+        decryptedAccessToken,
+        // Default ON: the column is NOT NULL DEFAULT TRUE, but a row
+        // read before migration 039 lands would have it undefined,
+        // and losing attachments is the failure mode worth avoiding.
+        config.mirror_inbound_media !== false
+      )
+    } catch (error) {
+      log.error('webhook.message_failed', 'Failed to process inbound message; continuing', {
+        accountId: config.account_id,
+        messageId: message.id,
+        error,
+      })
     }
   }
 }
@@ -469,7 +535,7 @@ async function handleStatusUpdate(
   //    (added in migration 003). The aggregate trigger on
   //    broadcast_recipients re-derives the parent broadcast's
   //    sent/delivered/read/failed counts automatically.
-  await applyBroadcastRecipientStatus(supabaseAdmin(), {
+  await applyBroadcastRecipientStatus(supabaseAdmin(), accountId, {
     whatsappMessageId: status.id,
     status: status.status,
     occurredAt: new Date(parseInt(status.timestamp) * 1000).toISOString(),
@@ -600,7 +666,7 @@ async function processMessage(
   // (contacts, conversations). Always the admin who saved the
   // WhatsApp config; the choice is arbitrary post-017 but stable.
   configOwnerUserId: string,
-  accessToken: string,
+  accessToken: string | null,
   // Per-account opt-out for the inbound-media mirror (migration 039).
   // See parseMessageContent for what it turns off.
   mirrorMedia: boolean
@@ -962,7 +1028,7 @@ async function processMessage(
 
 async function parseMessageContent(
   message: WhatsAppMessage,
-  accessToken: string,
+  accessToken: string | null,
   // Tenancy + opt-out for the media mirror. Null disables mirroring
   // entirely, which is what the account-level toggle does.
   mirror: { accountId: string } | null
@@ -1010,6 +1076,10 @@ async function parseMessageContent(
     mediaId: string,
     fileName?: string | null
   ): Promise<string | null> => {
+    // No usable token (decrypt failed — see safeDecryptAccessToken): the
+    // message itself is still stored, just without its attachment, which
+    // is the same outcome as a failed Meta lookup below.
+    if (!accessToken) return null
     try {
       const info = await getMediaUrl({ mediaId, accessToken })
 

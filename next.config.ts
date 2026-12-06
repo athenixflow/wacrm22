@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import createNextIntlPlugin from "next-intl/plugin";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
 
@@ -18,7 +19,17 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
  *   - Permissions-Policy: we don't use camera / microphone / etc, so
  *     deny them. A supply-chain compromise or a forgotten plugin
  *     can't silently opt back in.
+ *
+ * CSP reporting (RelayOS phase 0.5): violations are POSTed to
+ * /api/csp-report (both the legacy `report-uri` and the Reporting API
+ * `report-to` group) and land in the structured logs as
+ * `csp.violation`, so the policy can be enforced once those logs are
+ * clean. Production also drops 'unsafe-eval' — Next.js and React only
+ * need it in development (node_modules/next/dist/docs, CSP guide).
  */
+const IS_DEV = process.env.NODE_ENV === "development";
+const CSP_REPORT_PATH = "/api/csp-report";
+
 const SECURITY_HEADERS = [
   {
     key: "Strict-Transport-Security",
@@ -40,9 +51,9 @@ const SECURITY_HEADERS = [
     value: [
       "default-src 'self'",
       // Next.js needs 'unsafe-inline' for its inline hydration script
-      // and 'unsafe-eval' in dev + some production optimisations.
-      // Nonce-based CSP is a later project.
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      // (nonce-based CSP is a later project). 'unsafe-eval' is only
+      // needed by React's dev-mode debugging.
+      `script-src 'self' 'unsafe-inline'${IS_DEV ? " 'unsafe-eval'" : ""}`,
       // Tailwind + inline style attributes on lots of components.
       "style-src 'self' 'unsafe-inline'",
       // Supabase public-bucket avatars, contact avatars (arbitrary
@@ -55,11 +66,21 @@ const SECURITY_HEADERS = [
       "font-src 'self' data:",
       // Supabase REST + realtime (WSS). All Meta API calls happen
       // server-side, so graph.facebook.com does not belong here.
-      "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+      // Sentry ingest (browser error reports; inert without a DSN).
+      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.ingest.sentry.io https://*.ingest.us.sentry.io https://*.ingest.de.sentry.io",
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
+      // No plugins (<object>/<embed>) anywhere in the app.
+      "object-src 'none'",
+      `report-uri ${CSP_REPORT_PATH}`,
+      "report-to csp",
     ].join("; "),
+  },
+  {
+    // Reporting API endpoint group referenced by `report-to csp` above.
+    key: "Reporting-Endpoints",
+    value: `csp="${CSP_REPORT_PATH}"`,
   },
 ] as const;
 
@@ -162,4 +183,27 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default withNextIntl(nextConfig);
+const appConfig = withNextIntl(nextConfig);
+
+/**
+ * Sentry source-map upload (build time). Optional: error capture works
+ * from src/instrumentation*.ts alone. Enabled only when all three build
+ * secrets are present (CI / deploy pipeline), so local and dummy-env
+ * builds are unaffected; uploaded maps are deleted from the build output.
+ */
+const sentryUpload =
+  !!process.env.SENTRY_AUTH_TOKEN &&
+  !!process.env.SENTRY_ORG &&
+  !!process.env.SENTRY_PROJECT;
+
+export default sentryUpload
+  ? withSentryConfig(appConfig, {
+      org: process.env.SENTRY_ORG,
+      project: process.env.SENTRY_PROJECT,
+      authToken: process.env.SENTRY_AUTH_TOKEN,
+      silent: !process.env.CI,
+      telemetry: false,
+      widenClientFileUpload: true,
+      sourcemaps: { deleteSourcemapsAfterUpload: true },
+    })
+  : appConfig;
