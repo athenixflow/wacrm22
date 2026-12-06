@@ -60,4 +60,6 @@ Estimates are **engineer-weeks for one senior full-stack engineer working with A
 
 ## Phase 1 proposal (for approval after this audit)
 
+Detailed, ready-to-start breakdown (not started): **`PHASE_1_PLAN.md`**.
+
 Start with **0.5** (2–3 weeks), then **1A and 1B in parallel tracks** if two engineers are available, otherwise 1A then 1B. Detailed task breakdown will be produced at the start of each phase per the delivery protocol.

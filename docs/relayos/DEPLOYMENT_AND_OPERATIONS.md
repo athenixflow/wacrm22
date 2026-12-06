@@ -52,6 +52,8 @@ Projects created on or after 2026-05-30 do not grant table privileges to the API
 
 ## 5a. Error monitoring — Sentry (owner decision 2026-12-06)
 
+Exact variables and where to set them: **`SENTRY_SETUP.md`**. Staging/production Supabase setup: **`SUPABASE_ENVIRONMENTS.md`**. Applying 061–063: **`MIGRATION_PLAN_PHASE_0_5.md`**.
+
 **Wiring (phase 0.5):** `@sentry/nextjs` for the web app — `src/sentry.server.config.ts` / `src/sentry.edge.config.ts` (loaded by `src/instrumentation.ts`), `src/instrumentation-client.ts` (browser), `src/app/global-error.tsx`, and `onRequestError` → `Sentry.captureRequestError`. Errors that are caught and logged (`log.error(..., { error })`, e.g. webhook processing failures) are forwarded through the structured logger's error reporter. The background worker (Phase 1B) calls `initWorkerSentry()` from `src/lib/observability/sentry-worker.ts` (`@sentry/node`, identical options and scrubbing).
 
 **Environments:** one Sentry project is enough; set `SENTRY_ENVIRONMENT` / `NEXT_PUBLIC_SENTRY_ENVIRONMENT` to `development`, `staging` or `production` per deployment (defaults: `production` for production builds, else `development` — staging must be set explicitly). Use separate alert rules per environment.
