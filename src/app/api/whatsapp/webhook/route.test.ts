@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   dispatchInboundToAiReply: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
   applyMessageStatus: vi.fn(),
+  decrypt: vi.fn(),
   state: {
     // Result the message upsert's .select() resolves to. A genuine insert
     // returns the row; a replayed delivery conflicts and returns [].
@@ -110,34 +111,49 @@ vi.mock('@supabase/supabase-js', () => ({
               }),
             }),
           }
-        case 'broadcast_recipients':
+        case 'broadcast_recipients': {
+          // Status-guarded update; reached by id (.in) for status events
+          // or by id (.eq) for the reply flag.
+          const guarded = (patch: Record<string, unknown>) => ({
+            in: (_column: string, allowed: string[]) => ({
+              select: () => {
+                const row = h.state.broadcastRecipient
+                const matches = !!row && allowed.includes(row.status)
+                if (matches) h.state.recipientUpdates.push(patch)
+                return Promise.resolve({
+                  data: matches ? [{ id: row!.id }] : [],
+                  error: null,
+                })
+              },
+            }),
+          })
           return {
             select: () => ({
               eq: () => ({
                 eq: () => ({
+                  // flagBroadcastReply: ...order().limit()
                   order: () => ({
                     limit: () =>
                       Promise.resolve({ data: [], error: null }),
                   }),
+                  // Tenant-scoped status lookup (wamid + broadcasts.account_id),
+                  // awaited directly.
+                  then: (onFulfilled: (v: unknown) => unknown) =>
+                    Promise.resolve({
+                      data: h.state.broadcastRecipient
+                        ? [{ id: h.state.broadcastRecipient.id }]
+                        : [],
+                      error: null,
+                    }).then(onFulfilled),
                 }),
               }),
             }),
             update: (patch: Record<string, unknown>) => ({
-              eq: () => ({
-                in: (_column: string, allowed: string[]) => ({
-                  select: () => {
-                    const row = h.state.broadcastRecipient
-                    const matches = !!row && allowed.includes(row.status)
-                    if (matches) h.state.recipientUpdates.push(patch)
-                    return Promise.resolve({
-                      data: matches ? [{ id: row!.id }] : [],
-                      error: null,
-                    })
-                  },
-                }),
-              }),
+              eq: () => guarded(patch),
+              in: () => guarded(patch),
             }),
           }
+        }
         case 'contacts':
           // Three chains land here, all from findOrCreateContact:
           //   findContactByWaUserId: select('*').eq().eq().maybeSingle()
@@ -235,7 +251,7 @@ vi.mock('@supabase/supabase-js', () => ({
 }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
-  decrypt: () => 'plain-token',
+  decrypt: (value: string) => h.decrypt(value),
   encrypt: (v: string) => v,
   isLegacyFormat: () => false,
 }))
@@ -400,6 +416,7 @@ beforeEach(() => {
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
   h.applyMessageStatus.mockResolvedValue([])
+  h.decrypt.mockImplementation(() => 'plain-token')
   h.runAutomationsForTrigger.mockImplementation(() => {
     h.state.automationStarted++
     return new Promise<void>((resolve) => {
@@ -1227,5 +1244,121 @@ describe('inbound webhook: first_inbound_message fires once', () => {
     h.state.messageUpsertResult = []
     await runWebhook()
     expect(h.state.firstInboundClaims).toBe(0)
+  })
+})
+
+describe('inbound webhook: batch isolation (RelayOS phase 0.5)', () => {
+  /** One delivery carrying two changes (e.g. two tenants' numbers). */
+  async function runBatch(
+    changes: { phoneNumberId: string; messages: Record<string, unknown>[] }[],
+  ) {
+    const body = {
+      entry: [
+        {
+          changes: changes.map((c) => ({
+            field: 'messages',
+            value: {
+              metadata: { phone_number_id: c.phoneNumberId },
+              contacts: LEGACY_CONTACTS,
+              messages: c.messages,
+            },
+          })),
+        },
+      ],
+    }
+    const res = await POST(signedPost(JSON.stringify(body)))
+    for (const cb of h.state.afterCallbacks) await cb()
+    return res
+  }
+
+  it('stores a text message even when the tenant access token cannot be decrypted', async () => {
+    h.decrypt.mockImplementation(() => {
+      throw new Error('Unsupported state or unable to authenticate data')
+    })
+
+    await expect(runWebhook()).resolves.toMatchObject({ init: { status: 200 } })
+
+    expect(h.state.upsertCalls).toHaveLength(1)
+    expect(h.state.upsertCalls[0].row).toMatchObject({ message_id: 'wamid.TEST1' })
+  })
+
+  it('stores a media message without its attachment when the token cannot be decrypted', async () => {
+    h.decrypt.mockImplementation(() => {
+      throw new Error('bad key')
+    })
+
+    await runWebhook({
+      id: 'wamid.IMG1',
+      from: '15551230000',
+      timestamp: '1700000000',
+      type: 'image',
+      image: { id: 'media-1', mime_type: 'image/jpeg' },
+    })
+
+    // No Meta call is attempted without a token, and nothing is mirrored.
+    expect(mockGetMediaUrl).not.toHaveBeenCalled()
+    expect(h.state.storageUploads).toHaveLength(0)
+    expect(h.state.upsertCalls).toHaveLength(1)
+    expect(h.state.upsertCalls[0].row).toMatchObject({ media_url: null })
+  })
+
+  it('a failing message does not drop the next message in the same change', async () => {
+    mockFindExistingContact
+      .mockRejectedValueOnce(new Error('transient db error'))
+      .mockResolvedValue({ id: 'contact-1', name: 'Ada', phone: '15551230000' })
+
+    await runBatch([
+      {
+        phoneNumberId: 'pn-1',
+        messages: [
+          { ...TEXT_MESSAGE, id: 'wamid.FAILS' },
+          { ...TEXT_MESSAGE, id: 'wamid.OK' },
+        ],
+      },
+    ])
+
+    const stored = h.state.upsertCalls.map((c) => c.row.message_id)
+    expect(stored).toEqual(['wamid.OK'])
+  })
+
+  it('a failing change does not drop the other changes in the same delivery', async () => {
+    mockFindExistingContact
+      .mockRejectedValueOnce(new Error('tenant A failure'))
+      .mockResolvedValue({ id: 'contact-1', name: 'Ada', phone: '15551230000' })
+    vi.mocked(handleTemplateWebhookChange).mockRejectedValueOnce(
+      new Error('template handler blew up'),
+    )
+
+    const body = {
+      entry: [
+        {
+          id: 'waba-1',
+          changes: [
+            { field: 'message_template_status_update', value: {} },
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'pn-1' },
+                contacts: LEGACY_CONTACTS,
+                messages: [{ ...TEXT_MESSAGE, id: 'wamid.A' }],
+              },
+            },
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'pn-2' },
+                contacts: LEGACY_CONTACTS,
+                messages: [{ ...TEXT_MESSAGE, id: 'wamid.B' }],
+              },
+            },
+          ],
+        },
+      ],
+    }
+    await POST(signedPost(JSON.stringify(body)))
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    // Template change threw, wamid.A's processing threw — wamid.B still lands.
+    expect(h.state.upsertCalls.map((c) => c.row.message_id)).toEqual(['wamid.B'])
   })
 })

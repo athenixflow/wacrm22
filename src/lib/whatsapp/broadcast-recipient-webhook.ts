@@ -26,10 +26,27 @@ function failureMessage(failure: RecipientStatusFailure): string {
   );
 }
 
+/**
+ * Mirror a Meta status event onto the matching broadcast recipient.
+ *
+ * Tenant-scoped (RelayOS phase 0.5): `broadcast_recipients` carries no
+ * `account_id`, and agents can write `whatsapp_message_id` on their own
+ * account's recipient rows through RLS. Matching on the wamid alone
+ * would let a row planted with another tenant's wamid receive that
+ * tenant's delivery / failure details. So the row is first resolved
+ * through its parent broadcast, restricted to the account that owns the
+ * phone number the event arrived on, and then updated by id.
+ *
+ * `accountId` null means the phone number didn't resolve to exactly one
+ * account; the event can't be attributed, so it is skipped — the same
+ * treatment message statuses already get in that case.
+ */
 export async function applyBroadcastRecipientStatus(
   db: SupabaseClient,
+  accountId: string | null,
   event: RecipientStatusEvent
 ): Promise<RecipientStatusOutcome> {
+  if (!accountId) return 'skipped';
   if (!isRecipientStatus(event.status)) return 'skipped';
   const predecessors = allowedPredecessors(event.status);
   if (predecessors.length === 0) return 'skipped';
@@ -40,10 +57,23 @@ export async function applyBroadcastRecipientStatus(
   if (event.status === 'read') update.read_at = event.occurredAt;
   if (event.failure) update.error_message = failureMessage(event.failure);
 
+  const { data: owned, error: lookupError } = await db
+    .from('broadcast_recipients')
+    .select('id, broadcasts!inner(account_id)')
+    .eq('whatsapp_message_id', event.whatsappMessageId)
+    .eq('broadcasts.account_id', accountId);
+
+  if (lookupError) {
+    console.error('Error resolving broadcast recipient for status:', lookupError);
+    return 'error';
+  }
+  const ids = (owned ?? []).map((r: { id: string }) => r.id);
+  if (ids.length === 0) return 'skipped';
+
   const { data, error } = await db
     .from('broadcast_recipients')
     .update(update)
-    .eq('whatsapp_message_id', event.whatsappMessageId)
+    .in('id', ids)
     .in('status', predecessors)
     .select('id');
 
