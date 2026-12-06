@@ -1362,3 +1362,46 @@ describe('inbound webhook: batch isolation (RelayOS phase 0.5)', () => {
     expect(h.state.upsertCalls.map((c) => c.row.message_id)).toEqual(['wamid.B'])
   })
 })
+
+describe('inbound webhook: correlation id (RelayOS phase 0.5)', () => {
+  it('echoes a well-formed upstream x-request-id and tags failure logs with it', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.decrypt.mockImplementation(() => {
+      throw new Error('bad key')
+    })
+    const body = JSON.stringify({
+      entry: [
+        {
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'pn-1' },
+                contacts: LEGACY_CONTACTS,
+                messages: [TEXT_MESSAGE],
+              },
+            },
+          ],
+        },
+      ],
+    })
+    const res = (await POST(
+      new Request('http://localhost/api/whatsapp/webhook', {
+        method: 'POST',
+        headers: { 'x-hub-signature-256': 'sha256=stub', 'x-request-id': 'lb-req-0001' },
+        body,
+      }),
+    )) as unknown as { init: { headers: Record<string, string> } }
+    for (const cb of h.state.afterCallbacks) await cb()
+
+    expect(res.init.headers['x-request-id']).toBe('lb-req-0001')
+    const lines = error.mock.calls
+      .map((c) => String(c[0]))
+      .filter((l) => l.startsWith('{'))
+      .map((l) => JSON.parse(l))
+    const decryptFailure = lines.find((l) => l.event === 'webhook.token_decrypt_failed')
+    expect(decryptFailure).toMatchObject({ requestId: 'lb-req-0001', accountId: 'acc-1' })
+    // The ciphertext never reaches the log line.
+    expect(JSON.stringify(lines)).not.toContain('"enc"')
+  })
+})

@@ -32,6 +32,7 @@ import {
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
 import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
+import { log, requestIdFrom, withRequestContext } from '@/lib/observability/logger'
 
 // The `after()` callback in POST runs within this route's max duration.
 // Inbound processing can fan out to per-media Meta verification calls, so
@@ -279,15 +280,24 @@ export async function POST(request: Request) {
   // (see issue #301). `after()` hands the callback to the runtime, which
   // keeps the function alive until it resolves (within the route's
   // maxDuration).
-  after(async () => {
-    try {
-      await processWebhook(body)
-    } catch (error) {
-      console.error('Error processing webhook:', error)
-    }
-  })
+  // Correlation id for every log line this delivery produces. Entered
+  // inside the after() callback so it holds regardless of how the
+  // runtime schedules that callback.
+  const requestId = requestIdFrom(request.headers)
+  after(() =>
+    withRequestContext(requestId, async () => {
+      try {
+        await processWebhook(body)
+      } catch (error) {
+        log.error('webhook.processing_failed', 'Error processing webhook', { error })
+      }
+    })
+  )
 
-  return NextResponse.json({ status: 'received' }, { status: 200 })
+  return NextResponse.json(
+    { status: 'received' },
+    { status: 200, headers: { 'x-request-id': requestId } }
+  )
 }
 
 async function resolveAccountForPhoneNumber(
@@ -330,12 +340,13 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
       try {
         await processChange(entry, change)
       } catch (error) {
-        console.error(
-          '[webhook] failed to process change; continuing with the rest of the batch',
+        log.error(
+          'webhook.change_failed',
+          'Failed to process change; continuing with the rest of the batch',
           {
             field: change.field,
             phoneNumberId: change.value?.metadata?.phone_number_id,
-            error: error instanceof Error ? error.message : error,
+            error,
           }
         )
       }
@@ -353,9 +364,10 @@ function safeDecryptAccessToken(ciphertext: string, accountId: string): string |
   try {
     return decrypt(ciphertext)
   } catch (error) {
-    console.error(
-      '[webhook] could not decrypt WhatsApp access token; storing messages without media. Re-save the WhatsApp settings for this account.',
-      { accountId, error: error instanceof Error ? error.message : error }
+    log.error(
+      'webhook.token_decrypt_failed',
+      'Could not decrypt WhatsApp access token; storing messages without media. Re-save the WhatsApp settings for this account.',
+      { accountId, error }
     )
     return null
   }
@@ -468,10 +480,10 @@ async function processChange(
         config.mirror_inbound_media !== false
       )
     } catch (error) {
-      console.error('[webhook] failed to process inbound message; continuing', {
+      log.error('webhook.message_failed', 'Failed to process inbound message; continuing', {
         accountId: config.account_id,
         messageId: message.id,
-        error: error instanceof Error ? error.message : error,
+        error,
       })
     }
   }
