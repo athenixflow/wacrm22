@@ -188,6 +188,26 @@ BEGIN
     RAISE EXCEPTION 'chat-media / flow-media are public — migration 062 did not apply (or 016/023/039 were re-run after it)';
   END IF;
 
+  -- 063: API-role privileges are explicit, not inherited from platform
+  -- defaults (new Supabase projects no longer grant them).
+  IF NOT has_table_privilege('authenticated', 'public.contacts', 'SELECT')
+     OR NOT has_table_privilege('authenticated', 'public.contacts', 'INSERT')
+     OR NOT has_table_privilege('service_role', 'public.contacts', 'SELECT')
+     OR NOT has_table_privilege('service_role', 'public.messages', 'INSERT')
+  THEN
+    RAISE EXCEPTION 'API roles lack table privileges — migration 063 did not apply';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.pending_message_statuses', 'SELECT')
+     OR has_table_privilege('authenticated', 'public.rate_limit_buckets', 'SELECT')
+  THEN
+    RAISE EXCEPTION 'server-only tables are readable by authenticated — migration 063 is wrong';
+  END IF;
+  IF has_table_privilege('authenticated', 'public.notifications', 'UPDATE')
+     OR NOT has_column_privilege('authenticated', 'public.notifications', 'read_at', 'UPDATE')
+  THEN
+    RAISE EXCEPTION 'notifications UPDATE must be limited to read_at (migration 027) — migration 063 is wrong';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

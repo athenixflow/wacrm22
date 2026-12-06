@@ -20,7 +20,9 @@ Phase 0 (audit) complete. **Phase 0.5 (Stabilise) approved 2026-12-06** — work
 - WhatsApp: `src/lib/whatsapp/`, webhook `src/app/api/whatsapp/webhook/route.ts`. AI: `src/lib/ai/`. Engines: `src/lib/automations/`, `src/lib/flows/`.
 
 ## Safety rules
-- Never edit or delete existing files in `supabase/migrations/`; add new numbered migrations (next: `061_`). Migrations must be idempotent and additive.
+- Never edit or delete existing files in `supabase/migrations/`; add new numbered migrations (next: `064_`). Migrations must be idempotent and additive.
+- Every migration that creates a table must also GRANT the privileges its RLS policies need (`authenticated`) and full DML to `service_role` — new Supabase projects no longer grant them by default (see migration 063).
+- DB tenant-isolation tests live in `supabase/tests/` (pgTAP, run in CI via `supabase test db --local`; never `--linked`). Add cases when adding tenant tables or policies.
 - Never weaken RLS, privilege-column triggers, or webhook signature checks.
 - Never commit `.env*` or secrets; never log tokens, keys or message bodies.
 - Don't rename `account_id`, API key prefix `wacrm_live_` or `X-Wacrm-Signature` without an approved compatibility plan.
