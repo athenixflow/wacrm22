@@ -44,6 +44,12 @@ and polish.
   (names only, never values).
 - **Structured, redacted JSON logs with request correlation ids**, starting
   with the WhatsApp webhook; `onRequestError` logs every server error.
+- **Sentry error monitoring** (server, edge, browser, global error page;
+  caught-and-logged errors are forwarded too), separated into
+  `development` / `staging` / `production` environments, with strict
+  scrubbing — no user info, cookies, bodies, query strings or local
+  variables; sensitive keys redacted. Disabled until `SENTRY_DSN` /
+  `NEXT_PUBLIC_SENTRY_DSN` are set (see `.env.local.example`).
 - **CSP violation reporting.** The (still report-only) Content-Security-Policy
   now sends violations to `/api/csp-report`, logged as `csp.violation` with
   query strings and paths stripped, so the policy can be enforced once the

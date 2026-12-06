@@ -25,6 +25,11 @@
 | `AI_REQUEST_TIMEOUT_MS`, `AI_CONTEXT_MESSAGE_LIMIT` | AI tuning | Optional | Server |
 | `AI_PROVIDER_ALLOWED_PRIVATE_HOSTS` | SSRF allow-list for self-hosted LLMs | Optional | Server (operator-only) |
 | `ALLOWED_DEV_ORIGINS` | Dev tunnel origins | Dev only | Server |
+| `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN` | Sentry ingest DSN (server / browser; same value) — monitoring disabled when unset | Recommended (prod warns if missing) | Server / public |
+| `SENTRY_ENVIRONMENT` / `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | `development` \| `staging` \| `production` | Recommended | Server / public |
+| `SENTRY_TRACES_SAMPLE_RATE` / `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE` | Tracing sample rate 0..1 (default 0 = errors only) | Optional | Server / public |
+| `SENTRY_RELEASE` | Release name on events (e.g. git SHA) | Optional | Server |
+| `SENTRY_ORG` / `SENTRY_PROJECT` / `SENTRY_AUTH_TOKEN` | Build-time source-map upload (all three required) | Optional, CI only | **Build secret** (token) |
 | `RATE_LIMIT_STORE` | `memory` forces per-instance limiting; default is the shared Postgres store (migration 061) with memory fallback | Optional | Server |
 | `WACRM_API_KEY`, `WACRM_BASE_URL`, `WACRM_ENABLE_WRITES`, `WACRM_ENABLE_BROADCASTS` | MCP server package config | MCP only | Client machine |
 
@@ -40,6 +45,16 @@ local (Supabase CLI) → **staging** (separate Supabase project, test WABA, bill
 - Worker: same image, different command (`node worker.js`), consumes the Postgres job queue; graceful shutdown; health endpoint.
 - Scheduler: queue-native cron (replaces external pings to `/api/*/cron`).
 - Supabase: Pro plan or higher for PITR backups; connection pooling for the worker.
+
+## 5a. Error monitoring — Sentry (owner decision 2026-12-06)
+
+**Wiring (phase 0.5):** `@sentry/nextjs` for the web app — `src/sentry.server.config.ts` / `src/sentry.edge.config.ts` (loaded by `src/instrumentation.ts`), `src/instrumentation-client.ts` (browser), `src/app/global-error.tsx`, and `onRequestError` → `Sentry.captureRequestError`. Errors that are caught and logged (`log.error(..., { error })`, e.g. webhook processing failures) are forwarded through the structured logger's error reporter. The background worker (Phase 1B) calls `initWorkerSentry()` from `src/lib/observability/sentry-worker.ts` (`@sentry/node`, identical options and scrubbing).
+
+**Environments:** one Sentry project is enough; set `SENTRY_ENVIRONMENT` / `NEXT_PUBLIC_SENTRY_ENVIRONMENT` to `development`, `staging` or `production` per deployment (defaults: `production` for production builds, else `development` — staging must be set explicitly). Use separate alert rules per environment.
+
+**Privacy:** all options live in `src/lib/observability/sentry-options.ts`. `dataCollection` disables user info, cookies, bodies, query strings, response headers, DB query data, queue args, AI/MCP/GraphQL payloads and stack-frame locals; request headers are an allow-list; `beforeSend`/`beforeBreadcrumb` strip URL queries, reduce users to an opaque id and redact sensitive keys. No Session Replay. Verified end to end against a stand-in ingest server: 7 planted secrets (auth header, cookie, query token, message text, phone, app secret, webhook signature) — none present in the event.
+
+**Owner setup checklist:** create the Sentry organisation/project → set `SENTRY_DSN` and `NEXT_PUBLIC_SENTRY_DSN` (same DSN) and the two environment variables on each deployment → optionally `SENTRY_TRACES_SAMPLE_RATE` → for readable stack traces, set `SENTRY_ORG`, `SENTRY_PROJECT`, `SENTRY_AUTH_TOKEN` in the build pipeline only (source maps are uploaded and then deleted from the build output). Review Sentry's own data-scrubbing settings and data region (EU/US) for your privacy obligations.
 
 ## 5. Observability
 

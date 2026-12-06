@@ -4,18 +4,24 @@
 // register()       — validate server configuration at startup.
 //                    Production servers refuse to start with a broken
 //                    config; development logs and continues.
-// onRequestError() — one structured, redacted log line for every
-//                    server-side error (render, route handler, server
-//                    action, proxy). This is the hook to forward to an
-//                    error-monitoring service (e.g. Sentry) once one is
-//                    chosen — see docs/relayos/DEPLOYMENT_AND_OPERATIONS.md.
+// onRequestError() — every server-side error (render, route handler,
+//                    server action, proxy) → one structured, redacted log
+//                    line AND Sentry (scrubbed; no-op without SENTRY_DSN).
+//                    See docs/relayos/DEPLOYMENT_AND_OPERATIONS.md.
 // ============================================================
 
+import * as Sentry from '@sentry/nextjs'
 import type { Instrumentation } from 'next'
 
 export async function register() {
-  // Node.js only — the proxy / edge bundles must not import node:* here.
+  if (process.env.NEXT_RUNTIME === 'edge') {
+    await import('./sentry.edge.config')
+    return
+  }
+  // Node.js only from here — the edge bundle must not import node:* modules.
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
+
+  await import('./sentry.server.config')
 
   const { checkServerEnv } = await import('./lib/env')
   const { log } = await import('./lib/observability/logger')
@@ -41,6 +47,9 @@ export const onRequestError: Instrumentation.onRequestError = async (
   request,
   context
 ) => {
+  // Sentry's own handler; event scrubbing happens in its beforeSend.
+  await Sentry.captureRequestError(error, request, context)
+
   const { log } = await import('./lib/observability/logger')
   const header = request.headers['x-request-id']
   const digest =
@@ -56,6 +65,10 @@ export const onRequestError: Instrumentation.onRequestError = async (
     routeType: context.routeType,
     upstreamRequestId: typeof header === 'string' ? header : undefined,
     digest,
-    error,
+    // Name/message only, not the Error object: Sentry already received
+    // this error above, and an Error here would be forwarded a second
+    // time by the logger's error reporter.
+    errorName: error instanceof Error ? error.name : typeof error,
+    errorMessage: error instanceof Error ? error.message : String(error),
   })
 }

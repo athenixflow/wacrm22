@@ -53,7 +53,7 @@ Estimates are **engineer-weeks for one senior full-stack engineer working with A
 | DB tenant-isolation test harness | ⏳ Blocked — needs Docker locally or permission to push the branch so GitHub Actions runs it |
 | Shared rate limiter | ✅ Done — Postgres-backed (`rate_limit_hit`, migration 061), host-independent; memory fallback. Migration verified on PostgreSQL 17 (19 checks incl. concurrency); full Supabase replay pending CI |
 | Structured logger + env validation | ✅ Done — JSON logs with correlation ids + key-based redaction (webhook adopted first); startup config check refuses to start a misconfigured production server (verified with `next start`) |
-| Error monitoring | ◐ `onRequestError` hook logs every server error as structured JSON; forwarding to a monitoring service (e.g. Sentry) needs an account/DSN |
+| Error monitoring (Sentry) | ✅ Done — `@sentry/nextjs` (server, edge, browser, global error page, request errors, logger-forwarded caught errors) + worker initialiser (`@sentry/node`) ready for 1B; dev/staging/production environments; strict scrubbing verified end to end. Owner: create project + set DSN env vars |
 | Security headers / CSP review | ✅ Done — prod drops `unsafe-eval`, `object-src 'none'`, violation reports collected at `/api/csp-report`; enforcement + nonces stay Phase 10 |
 | Rebrand | ⏳ Waiting on D-07 |
 

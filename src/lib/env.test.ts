@@ -79,8 +79,33 @@ describe('checkServerEnv', () => {
   })
 
   it('flags template dry-run mode only in production', () => {
-    const dryRun = { ...VALID, WHATSAPP_TEMPLATES_DRY_RUN: 'true' }
+    const dryRun = {
+      ...VALID,
+      WHATSAPP_TEMPLATES_DRY_RUN: 'true',
+      SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1',
+      NEXT_PUBLIC_SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1',
+    }
     expect(checkServerEnv({ ...dryRun, NODE_ENV: 'development' }).warnings).toEqual([])
     expect(checkServerEnv({ ...dryRun, NODE_ENV: 'production' }).warnings).toHaveLength(1)
+  })
+
+  it('warns when production has no Sentry DSN, DSNs are mismatched, or the environment is unknown', () => {
+    const prod = { ...VALID, NODE_ENV: 'production' }
+    expect(checkServerEnv(prod).warnings).toEqual([
+      'SENTRY_DSN is not set — server errors will not reach error monitoring.',
+    ])
+    expect(
+      checkServerEnv({ ...VALID, SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1' }).warnings
+    ).toHaveLength(1)
+    expect(
+      checkServerEnv({
+        ...VALID,
+        SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1',
+        NEXT_PUBLIC_SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1',
+        SENTRY_ENVIRONMENT: 'qa',
+      }).warnings
+    ).toEqual([
+      'SENTRY_ENVIRONMENT must be one of development, staging, production; it is derived from NODE_ENV instead.',
+    ])
   })
 })

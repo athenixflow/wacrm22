@@ -21,6 +21,9 @@
 // ============================================================
 
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { redact } from './redact'
+
+export { redact }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 export type LogFields = Record<string, unknown>
@@ -30,18 +33,6 @@ interface RequestContext {
 }
 
 const storage = new AsyncLocalStorage<RequestContext>()
-
-/**
- * Keys whose values are never logged: credentials, and personal or
- * customer content (message bodies, phone numbers, emails, names).
- * Matched case-insensitively against each key, at any depth.
- */
-const SENSITIVE_KEY =
-  /(token|secret|password|passwd|api[_-]?key|authorization|cookie|signature|private|credential|session|^key$|encryption|content|body|text|message_text|caption|phone|email|^name$|full_name|address)/i
-
-const MAX_DEPTH = 5
-const MAX_STRING = 2000
-const REDACTED = '[redacted]'
 
 /** A correlation id is accepted from upstream only if it looks like one. */
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/
@@ -68,29 +59,6 @@ export function currentRequestId(): string | undefined {
   return storage.getStore()?.requestId
 }
 
-/** Recursively copy `value`, replacing sensitive keys and trimming size. */
-export function redact(value: unknown, depth = 0): unknown {
-  if (value === null || value === undefined) return value
-  if (value instanceof Error) {
-    // Messages from our own code are safe; stacks stay out of logs by
-    // default (they can embed request data in some libraries).
-    return { name: value.name, message: truncate(value.message) }
-  }
-  if (typeof value === 'string') return truncate(value)
-  if (typeof value !== 'object') return value
-  if (depth >= MAX_DEPTH) return '[truncated]'
-  if (Array.isArray(value)) return value.slice(0, 50).map((v) => redact(v, depth + 1))
-  const out: Record<string, unknown> = {}
-  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
-    out[key] = SENSITIVE_KEY.test(key) ? REDACTED : redact(v, depth + 1)
-  }
-  return out
-}
-
-function truncate(s: string): string {
-  return s.length > MAX_STRING ? `${s.slice(0, MAX_STRING)}…[+${s.length - MAX_STRING}]` : s
-}
-
 /** Exposed for tests: the exact object a log call would serialise. */
 export function buildLogRecord(
   level: LogLevel,
@@ -109,7 +77,42 @@ export function buildLogRecord(
   }
 }
 
+/**
+ * Optional sink for errors logged with `log.error(..., { error })` —
+ * set by the Sentry server/worker config so caught-and-logged failures
+ * (webhook processing, engines) still reach error monitoring. Receives
+ * the already-redacted fields.
+ */
+export type ErrorReporter = (error: Error, event: string, fields: Record<string, unknown>) => void
+
+// Stored on globalThis, not in module scope: Next.js bundles
+// instrumentation (where the reporter is registered) separately from
+// route handlers (where errors are logged), so each bundle gets its own
+// copy of this module. A module-level variable set in one copy is
+// invisible to the others — the same reason Sentry keeps its own state
+// on a global carrier.
+const REPORTER_KEY = Symbol.for('relayos.observability.errorReporter')
+type ReporterCarrier = { [REPORTER_KEY]?: ErrorReporter | null }
+
+export function setErrorReporter(reporter: ErrorReporter | null) {
+  ;(globalThis as ReporterCarrier)[REPORTER_KEY] = reporter
+}
+
+function report(event: string, fields: LogFields | undefined) {
+  const errorReporter = (globalThis as ReporterCarrier)[REPORTER_KEY]
+  const error = fields?.error
+  if (!errorReporter || !(error instanceof Error)) return
+  const rest: Record<string, unknown> = { ...fields }
+  delete rest.error
+  try {
+    errorReporter(error, event, redact(rest) as Record<string, unknown>)
+  } catch {
+    // Monitoring must never break the code path that logged the error.
+  }
+}
+
 function write(level: LogLevel, event: string, msg: string, fields?: LogFields) {
+  if (level === 'error') report(event, fields)
   let line: string
   try {
     line = JSON.stringify(buildLogRecord(level, event, msg, fields))

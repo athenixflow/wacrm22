@@ -22,6 +22,7 @@ type Env = Record<string, string | undefined>
 
 const HEX_64 = /^[0-9a-fA-F]{64}$/
 const LOCALES = ['en', 'es', 'ko', 'pt']
+const SENTRY_ENVIRONMENTS = ['development', 'staging', 'production']
 /** Minimum length for shared secrets we compare against request headers. */
 const MIN_SHARED_SECRET_LENGTH = 16
 
@@ -120,6 +121,26 @@ export function checkServerEnv(env: Env): EnvReport {
     warnings.push(
       'WHATSAPP_TEMPLATES_DRY_RUN=true in production — template submissions will not reach Meta.'
     )
+  }
+
+  // --- Error monitoring (Sentry) ---------------------------------------
+  const serverDsn = present(env, 'SENTRY_DSN')
+  const browserDsn = present(env, 'NEXT_PUBLIC_SENTRY_DSN')
+  if (env.NODE_ENV === 'production' && !serverDsn) {
+    warnings.push('SENTRY_DSN is not set — server errors will not reach error monitoring.')
+  }
+  if (!!serverDsn !== !!browserDsn) {
+    warnings.push(
+      'Only one of SENTRY_DSN / NEXT_PUBLIC_SENTRY_DSN is set — server and browser error reporting differ.'
+    )
+  }
+  for (const name of ['SENTRY_ENVIRONMENT', 'NEXT_PUBLIC_SENTRY_ENVIRONMENT']) {
+    const value = present(env, name)
+    if (value && !SENTRY_ENVIRONMENTS.includes(value.toLowerCase())) {
+      warnings.push(
+        `${name} must be one of ${SENTRY_ENVIRONMENTS.join(', ')}; it is derived from NODE_ENV instead.`
+      )
+    }
   }
 
   return { errors, warnings }
