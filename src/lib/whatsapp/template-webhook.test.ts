@@ -32,6 +32,7 @@ function makeSupabaseStub(
     filter?: { column: string; value: unknown };
     insert?: Record<string, unknown>;
     select?: string;
+    scope?: { column: string; values: unknown[] };
   }[] = [];
   let updateCount = 0;
 
@@ -67,10 +68,26 @@ function makeSupabaseStub(
             updateCount > 1 && opts.retrySelectResult
               ? opts.retrySelectResult
               : selectResult;
+          // `.in()` (account scoping) is optional after `.eq()`; record it
+          // and hand back the same select/then surface.
+          const terminal = {
+            select() {
+              return Promise.resolve(result);
+            },
+            then(
+              onFulfilled: (v: { error: { message: string } | null }) => unknown,
+            ) {
+              return Promise.resolve({ error: result.error }).then(onFulfilled);
+            },
+          };
           return {
             eq(column: string, value: unknown) {
               entry.filter = { column, value };
               return {
+                in(inColumn: string, values: unknown[]) {
+                  entry.scope = { column: inColumn, values };
+                  return terminal;
+                },
                 select() {
                   return Promise.resolve(result);
                 },
@@ -310,12 +327,13 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
     );
 
     expect(calls.map((c) => c.table)).toEqual([
-      'message_templates', // the original UPDATE (0 rows)
-      'whatsapp_config', // resolve the tenant
+      'whatsapp_config', // resolve the WABA's owning account(s) once
+      'message_templates', // the account-scoped UPDATE (0 rows)
       'message_templates', // the stub INSERT
     ]);
-    expect(calls[1].select).toBe('account_id, user_id');
-    expect(calls[1].filter).toEqual({ column: 'waba_id', value: 'WABA-1' });
+    expect(calls[0].select).toBe('account_id, user_id');
+    expect(calls[0].filter).toEqual({ column: 'waba_id', value: 'WABA-1' });
+    expect(calls[1].scope).toEqual({ column: 'account_id', values: ['acc-1'] });
     expect(calls[2].insert).toEqual({
       account_id: 'acc-1',
       user_id: 'admin-1',
@@ -425,7 +443,7 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
       },
       stub,
     );
-    expect(calls[0].update).toEqual({ quality_score: 'RED' });
+    expect(calls[1].update).toEqual({ quality_score: 'RED' });
     expect(calls[2].insert).toEqual({
       account_id: 'acc-1',
       user_id: 'admin-1',
@@ -509,7 +527,8 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
       },
       stub,
     );
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2); // WABA lookup + scoped update, no insert
+    expect(calls.some((c) => c.insert)).toBe(false);
     expect(String(warn.mock.calls[0][0])).toContain('no message_template_name');
   });
 });
@@ -582,5 +601,81 @@ describe('handleTemplateWebhookChange — unknown field', () => {
       stub,
     );
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('handleTemplateWebhookChange — tenant scoping (RelayOS phase 0.5)', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('scopes a status update to the accounts that own the WABA', async () => {
+    const { stub, calls } = makeSupabaseStub(
+      { data: [{ id: 'row-1' }], error: null },
+      { configRows: [{ account_id: 'acc-owner', user_id: 'admin-1' }] },
+    );
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_status_update',
+        value: { event: 'APPROVED', message_template_id: '700' },
+        wabaId: 'WABA-OWNER',
+      },
+      stub,
+    );
+    const update = calls.find((c) => c.update);
+    expect(update?.filter).toEqual({ column: 'meta_template_id', value: '700' });
+    expect(update?.scope).toEqual({ column: 'account_id', values: ['acc-owner'] });
+  });
+
+  it('scopes a quality update to the accounts that own the WABA', async () => {
+    const { stub, calls } = makeSupabaseStub(
+      { data: [{ id: 'row-1' }], error: null },
+      { configRows: [{ account_id: 'acc-owner', user_id: 'admin-1' }] },
+    );
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_quality_update',
+        value: { message_template_id: '701', new_quality_score: 'GREEN' },
+        wabaId: 'WABA-OWNER',
+      },
+      stub,
+    );
+    expect(calls.find((c) => c.update)?.scope).toEqual({
+      column: 'account_id',
+      values: ['acc-owner'],
+    });
+  });
+
+  it('falls back to an unscoped update when no config records the WABA id', async () => {
+    const { stub, calls } = makeSupabaseStub(
+      { data: [{ id: 'row-1' }], error: null },
+      { configRows: [] },
+    );
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_status_update',
+        value: { event: 'APPROVED', message_template_id: '702' },
+        wabaId: 'WABA-UNRECORDED',
+      },
+      stub,
+    );
+    const update = calls.find((c) => c.update);
+    expect(update?.update).toMatchObject({ status: 'APPROVED' });
+    expect(update?.scope).toBeUndefined();
+  });
+
+  it('does not look anything up when the entry carries no WABA id', async () => {
+    const { stub, calls } = makeSupabaseStub();
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_status_update',
+        value: { event: 'APPROVED', message_template_id: '703' },
+      },
+      stub,
+    );
+    expect(calls.map((c) => c.table)).toEqual(['message_templates']);
+    expect(calls[0].scope).toBeUndefined();
   });
 });
