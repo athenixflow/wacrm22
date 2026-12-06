@@ -39,13 +39,51 @@ export function blockedOrigin(raw: string): string {
   }
 }
 
-/** "https://app.example/w/acme/inbox?c=123" → "/w/acme/inbox". */
-export function documentPath(raw: string): string {
+/** Path prefixes whose next segment is a credential (invite tokens). */
+const SECRET_SEGMENT_AFTER = new Set(['join', 'invitations', 'invite'])
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const NUMERIC = /^\d+$/
+const EMAIL = /@/
+/** Long or high-entropy segments: tokens, hashes, base64/base64url ids. */
+function looksLikeToken(segment: string): boolean {
+  if (segment.length >= 24) return true
+  return segment.length >= 12 && /\d/.test(segment) && /[a-z]/i.test(segment)
+}
+
+function templateSegment(segment: string, previous: string | undefined): string {
+  let decoded = segment
   try {
-    return new URL(raw).pathname.slice(0, 200)
+    decoded = decodeURIComponent(segment)
+  } catch {
+    // keep the raw segment
+  }
+  if (previous && SECRET_SEGMENT_AFTER.has(previous.toLowerCase())) return ':token'
+  if (UUID.test(decoded)) return ':id'
+  if (NUMERIC.test(decoded)) return ':n'
+  if (EMAIL.test(decoded)) return ':email'
+  if (looksLikeToken(decoded)) return ':token'
+  return decoded.slice(0, 40)
+}
+
+/**
+ * Reduce a document URL to a route template safe to log:
+ * "https://app.example/join/9f3k…?x=1" → "/join/:token",
+ * "https://app.example/contacts/550e8400-…" → "/contacts/:id".
+ * Query string and fragment are dropped; variable segments (ids,
+ * numbers, emails, token-like strings, anything after /join/) are
+ * replaced with placeholders.
+ */
+export function documentPath(raw: string): string {
+  let pathname: string
+  try {
+    pathname = new URL(raw).pathname
   } catch {
     return 'unknown'
   }
+  const segments = pathname.split('/').filter(Boolean).slice(0, 12)
+  const templated = segments.map((seg, i) => templateSegment(seg, segments[i - 1]))
+  return `/${templated.join('/')}`
 }
 
 function fromLegacy(report: Record<string, unknown>): CspViolation {

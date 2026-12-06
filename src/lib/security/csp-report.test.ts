@@ -63,6 +63,23 @@ describe('privacy helpers', () => {
 
   it('keeps only the path of the document URL', () => {
     expect(documentPath('https://crm.example/w/acme/inbox?c=1&token=t')).toBe('/w/acme/inbox')
+    expect(documentPath('https://crm.example/')).toBe('/')
     expect(documentPath('not a url')).toBe('unknown')
+  })
+
+  it('templates variable segments so no ids or credentials are logged', () => {
+    // Invitation links carry the invite token in the path.
+    expect(documentPath('https://crm.example/join/abc')).toBe('/join/:token')
+    expect(documentPath('https://crm.example/join/Zx9_kQ2mV7pL4nR8tW1yB3cD5eF6gH0j')).toBe(
+      '/join/:token'
+    )
+    expect(
+      documentPath('https://crm.example/automations/550e8400-e29b-41d4-a716-446655440000/logs')
+    ).toBe('/automations/:id/logs')
+    expect(documentPath('https://crm.example/flows/42/runs')).toBe('/flows/:n/runs')
+    expect(documentPath('https://crm.example/x/ada%40example.com')).toBe('/x/:email')
+    expect(documentPath('https://crm.example/x/a1b2c3d4e5f6g7h8')).toBe('/x/:token')
+    // Ordinary route words survive.
+    expect(documentPath('https://crm.example/settings/whatsapp')).toBe('/settings/whatsapp')
   })
 })
