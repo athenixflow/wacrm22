@@ -39,6 +39,10 @@ Planned additions: `GEMINI_API_KEY` (if platform-managed), `STRIPE_SECRET_KEY`, 
 
 local (Supabase CLI) → **staging** (separate Supabase project, test WABA, billing-provider sandbox) → **production**. Never run tests against production. Migrations applied by CI to staging, then promoted with manual approval.
 
+## 3a. New Supabase projects (staging / production)
+
+Projects created on or after 2026-05-30 do not grant table privileges to the API roles. Apply **all** migrations including `063_explicit_table_grants.sql` before pointing an app at a new project, and run `supabase/ci/verify-schema.sql` afterwards. Apply `062_private_customer_media.sql` only after the release that supports private media is deployed.
+
 ## 4. Runtime topology (recommended, pending D-01)
 
 - Web: Next.js standalone container (≥2 instances once the rate limiter is shared).

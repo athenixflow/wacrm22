@@ -19,6 +19,16 @@ and polish.
 > this release is deployed** — the release works with the media buckets
 > public or private, but older releases need them public).
 
+### Fixed (database)
+
+- **The app no longer depends on Supabase's old default table privileges.**
+  Projects created since 2026-05-30 do not grant table access to API roles
+  automatically, so a new project built from these migrations denied every
+  query. Migration 063 grants exactly what the RLS policies allow
+  (`authenticated`), full access for `service_role`, nothing for `anon`.
+- **Database tenant-isolation tests** (pgTAP, `supabase/tests/`) now run in
+  CI on every migration change.
+
 ### Security
 
 - **Customer media is no longer publicly readable.** `chat-media` and
