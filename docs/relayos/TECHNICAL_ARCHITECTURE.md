@@ -57,7 +57,7 @@ Recommendation depends on hosting (Decision D-01):
 
 - **AI**: introduce an `AiProvider` interface (`generate`, `generateStructured`, `callTools`, `embed`, `countUsage`) and wrap the three existing providers; add Gemini first-class. See `AI_WORKFORCE_SPECIFICATION.md`.
 - **Messaging**: wrap `src/lib/whatsapp/meta-api.ts` behind a channel adapter so Instagram/Messenger/email can follow the same inbox contract.
-- **Payments/billing**: separate *platform billing* (RelayOS charging customers — Stripe Billing recommended) from *merchant payments* (customers charging their customers — Stripe/Paystack/Flutterwave adapters, Phase 7).
+- **Payments/billing**: separate *platform billing* (RelayOS charging customers — owner-selected provider Bachs behind a billing adapter) from *merchant payments* (customers charging their customers — Stripe/Paystack/Flutterwave adapters, Phase 7).
 
 ## 7. Things to fix in the platform layer early
 

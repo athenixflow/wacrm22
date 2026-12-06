@@ -31,7 +31,7 @@ Planned additions: `GEMINI_API_KEY` (if platform-managed), `STRIPE_SECRET_KEY`, 
 
 ## 3. Target environments
 
-local (Supabase CLI) → **staging** (separate Supabase project, test WABA, Stripe test mode) → **production**. Never run tests against production. Migrations applied by CI to staging, then promoted with manual approval.
+local (Supabase CLI) → **staging** (separate Supabase project, test WABA, billing-provider sandbox) → **production**. Never run tests against production. Migrations applied by CI to staging, then promoted with manual approval.
 
 ## 4. Runtime topology (recommended, pending D-01)
 

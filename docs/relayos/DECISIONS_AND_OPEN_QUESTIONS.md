@@ -15,7 +15,7 @@ Format: **ID — question** · recommendation · status.
 - **D-07 — Backward compatibility with upstream identifiers** (`wacrm_live_` keys, `X-Wacrm-Signature`, `wacrm-mcp`). Are there existing users/data/integrations on this codebase? · If none: rename cleanly. If some: dual support for one deprecation window. · **OPEN**
 - **D-08 — API keys when the creator is removed.** · Revoke automatically and notify admins. · **OPEN**
 - **D-09 — Existing production data?** Is there a live Supabase project with customer data to migrate, or is RelayOS greenfield on this code? · Determines how much backfill rigor/staging rehearsal Phase 1 needs. · **OPEN**
-- **D-10 — Platform billing provider.** · Stripe Billing for RelayOS subscriptions globally; Paystack/Flutterwave reserved for merchant payments (Phase 7). Confirm Stripe availability for your legal entity's country. · **OPEN**
+- **D-10 — Platform billing provider.** · **Owner selected Bachs** for RelayOS SaaS subscription billing; Stripe is *not* the default. Billing goes behind a provider adapter; RelayOS owns plans, entitlements, metering and the billing event ledger; webhooks verified server-side with idempotency; no raw card data. Merchant payments (Phase 7) stay separate. **Verification pending:** a 2026-12-06 web search found no payment provider named "Bachs" (closest match: BACS, the UK direct-debit *scheme*). Owner to supply the provider's official site/API docs; then verify API, sandbox, recurring subscriptions, webhook authentication, retries, countries/entities, settlement currencies and cancellation/refund lifecycle before implementing. · **DECIDED (provider) / verification OPEN**
 
 ## Decisions made in this audit (proposed, reversible)
 

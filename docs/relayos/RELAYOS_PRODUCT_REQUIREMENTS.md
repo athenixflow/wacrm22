@@ -15,7 +15,7 @@ The full product vision is in the handoff package (`02_PRODUCT_REQUIREMENTS.md`)
 | Marketing | Broadcasts with templates and delivery metrics | PARTIAL — consent, segmentation beyond tags, suppression absent | Consent only |
 | Bookings | — | ABSENT | No |
 | Analytics | Dashboard metrics, AI usage tab | PARTIAL | Basic |
-| Integrations | WhatsApp only | PARTIAL | WhatsApp + Gemini + Stripe |
+| Integrations | WhatsApp only | PARTIAL | WhatsApp + Gemini + Bachs billing |
 | Developer platform | REST v1, scoped keys, signed webhooks, stdio MCP | PARTIAL — see API doc | Existing + hardening |
 | Billing | — | ABSENT | Yes |
 | Platform admin | — | ABSENT | Essentials |

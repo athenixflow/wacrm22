@@ -37,7 +37,7 @@ WhatsApp becomes the first `integration_connections` provider (wrapping, not rep
 
 ## 3. Integration priority (recommendation)
 
-Launch: WhatsApp (harden), Gemini, Stripe Billing (platform subscriptions), Gmail/Google Workspace email channel, Google Calendar (bookings), outbound webhooks + REST + MCP.
+Launch: WhatsApp (harden), Gemini, Bachs (platform subscriptions, owner-selected; verification pending), Gmail/Google Workspace email channel, Google Calendar (bookings), outbound webhooks + REST + MCP.
 Next: Instagram/Messenger (needs Meta review), Paystack/Flutterwave (merchant payments for African markets), Shopify/WooCommerce, Slack, Zapier/Make/n8n (via webhooks + API first), Telegram, Microsoft 365.
 
 ## 4. RelayOS MCP server
