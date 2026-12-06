@@ -163,6 +163,23 @@ BEGIN
     RAISE EXCEPTION 'anon can execute dashboard_overview — migration 059 grants are wrong';
   END IF;
 
+  -- 061: the shared rate limiter exists, is server-only, and counts.
+  IF to_regprocedure('public.rate_limit_hit(text,integer,integer)') IS NULL THEN
+    RAISE EXCEPTION 'rate_limit_hit is missing — migration 061 did not apply';
+  END IF;
+  IF has_function_privilege('anon', 'public.rate_limit_hit(text,integer,integer)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.rate_limit_hit(text,integer,integer)', 'EXECUTE')
+     OR has_table_privilege('authenticated', 'public.rate_limit_buckets', 'SELECT')
+  THEN
+    RAISE EXCEPTION 'rate limiter is reachable by client roles — migration 061 grants are wrong';
+  END IF;
+  IF (SELECT allowed FROM public.rate_limit_hit('ci-verify-061', 1, 60000)) IS NOT TRUE
+     OR (SELECT allowed FROM public.rate_limit_hit('ci-verify-061', 1, 60000)) IS NOT FALSE
+  THEN
+    RAISE EXCEPTION 'rate_limit_hit does not enforce its limit — migration 061 is wrong';
+  END IF;
+  DELETE FROM public.rate_limit_buckets WHERE key = 'ci-verify-061';
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

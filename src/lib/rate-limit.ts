@@ -1,27 +1,32 @@
 /**
- * In-memory per-key rate limiter.
+ * Per-key rate limiter, shared across server instances.
  *
- * Fixed-window counter (not token bucket): every identifier gets a
- * fresh N-request budget each window. Simple, allocation-light, and
- * fine for a single-instance VPS — which is how forkers of this
- * template will usually deploy.
+ * Fixed-window counter: every identifier gets a fresh N-request budget
+ * each window.
  *
- * Trade-off: a single Node process holds the Map, so horizontal scale
- * (multiple regions, multiple Hostinger nodes, Vercel serverless fan-
- * out) silently defeats the limit. If you scale beyond one instance,
- * swap the `check` implementation for Redis / Upstash / Cloudflare
- * Durable Objects keeping the same return shape. The call sites won't
- * change.
+ * Store (RelayOS phase 0.5):
+ *   - **postgres** (default whenever the service-role Supabase client is
+ *     configured) — one atomic upsert per hit through the
+ *     `rate_limit_hit` RPC (migration 061), so the limit holds across
+ *     every instance / serverless invocation. Bucket keys are SHA-256
+ *     hashed before they reach the database, so raw IPs and user ids are
+ *     not stored.
+ *   - **memory** — the original per-process Map. Used when
+ *     `RATE_LIMIT_STORE=memory`, when no service-role client is
+ *     configured (tests, local dev), and as the FALLBACK when the RPC
+ *     errors or times out (e.g. migration 061 not applied yet). A
+ *     database hiccup therefore degrades to per-instance limiting; it
+ *     never disables limiting.
  *
  * Memory: entries are ~50 bytes each. With LIGHT_SWEEP below, expired
- * keys get cleared opportunistically on every ~1 000th call, so a
- * healthy instance stays in the low-MB range even with thousands of
- * distinct users. No background timer — works in serverless edge
- * runtimes that don't keep timers alive across requests.
+ * keys get cleared opportunistically on every ~1 000th call. No
+ * background timer.
  */
 
 import { NextResponse } from 'next/server';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getT } from '@/lib/i18n/translate';
+import { log } from '@/lib/observability/logger';
 
 const t = getT('LibErrors');
 
@@ -60,7 +65,8 @@ function sweepExpired(now: number) {
   }
 }
 
-export function checkRateLimit(
+/** The original per-process limiter; also the shared store's fallback. */
+export function checkMemoryRateLimit(
   key: string,
   { limit, windowMs }: RateLimitOptions,
 ): RateLimitResult {
@@ -90,6 +96,95 @@ export function checkRateLimit(
     reset: entry.resetAt,
     limit,
   };
+}
+
+// ------------------------------------------------------------
+// Shared (Postgres) store
+// ------------------------------------------------------------
+
+/** A shared-store hit: resolves the result or throws (→ memory fallback). */
+export type SharedRateLimitBackend = (
+  hashedKey: string,
+  options: RateLimitOptions,
+) => Promise<RateLimitResult>;
+
+/** Abandon the shared store quickly rather than stall the request. */
+const SHARED_STORE_TIMEOUT_MS = 1500;
+/** Don't flood logs while the shared store is down: one warning per window. */
+const FALLBACK_WARN_INTERVAL_MS = 60_000;
+
+let backendOverride: SharedRateLimitBackend | null | undefined;
+let adminClient: SupabaseClient | null = null;
+let lastFallbackWarnAt = 0;
+
+function postgresBackend(): SharedRateLimitBackend | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (process.env.RATE_LIMIT_STORE === 'memory' || !url || !serviceKey) {
+    return null;
+  }
+  return async (hashedKey, { limit, windowMs }) => {
+    adminClient ??= createClient(url, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await adminClient
+      .rpc('rate_limit_hit', {
+        p_key: hashedKey,
+        p_limit: limit,
+        p_window_ms: windowMs,
+      })
+      .abortSignal(AbortSignal.timeout(SHARED_STORE_TIMEOUT_MS));
+    if (error) throw new Error(`rate_limit_hit failed: ${error.message}`);
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { allowed: boolean; remaining: number; reset_at: string }
+      | null
+      | undefined;
+    if (!row) throw new Error('rate_limit_hit returned no row');
+    return {
+      success: row.allowed,
+      remaining: row.remaining,
+      reset: Date.parse(row.reset_at),
+      limit,
+    };
+  };
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(value),
+  );
+  return Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+/**
+ * Count one request against `key` and report whether it is allowed.
+ * Uses the shared store when configured, falling back to this
+ * instance's memory if the shared store is unavailable.
+ */
+export async function checkRateLimit(
+  key: string,
+  options: RateLimitOptions,
+): Promise<RateLimitResult> {
+  const backend =
+    backendOverride !== undefined ? backendOverride : postgresBackend();
+  if (!backend) return checkMemoryRateLimit(key, options);
+  try {
+    return await backend(await sha256Hex(key), options);
+  } catch (error) {
+    const now = Date.now();
+    if (now - lastFallbackWarnAt >= FALLBACK_WARN_INTERVAL_MS) {
+      lastFallbackWarnAt = now;
+      log.warn(
+        'rate_limit.shared_store_unavailable',
+        'Shared rate-limit store unavailable; falling back to per-instance limiting',
+        { error },
+      );
+    }
+    return checkMemoryRateLimit(key, options);
+  }
 }
 
 /**
@@ -168,9 +263,8 @@ export const RATE_LIMITS = {
   /** Public REST API (`/api/v1/*`), keyed per API key. 120/min ≈ 2
    *  req/s sustained — comfortable for a polling integration or an
    *  automation firing on inbound events, while bounding a runaway
-   *  script. Like every bucket here it's per-process; a multi-
-   *  instance deploy needs the Redis swap described at the top of
-   *  this file (the per-key call sites don't change). */
+   *  script. Shared across instances via the Postgres store (see the
+   *  top of this file). */
   publicApi: { limit: 120, windowMs: 60_000 },
   /** AI draft-reply generation, per user. 20/min is generous for an
    *  agent clicking "Draft with AI" while working a thread, and bounds
@@ -202,4 +296,13 @@ export const RATE_LIMITS = {
 export function __resetRateLimitForTests() {
   buckets.clear();
   callsSinceSweep = 0;
+  backendOverride = undefined;
+  lastFallbackWarnAt = 0;
+}
+
+/** Test-only: force a shared backend (or `null` for memory-only). */
+export function __setRateLimitBackendForTests(
+  backend: SharedRateLimitBackend | null,
+) {
+  backendOverride = backend;
 }

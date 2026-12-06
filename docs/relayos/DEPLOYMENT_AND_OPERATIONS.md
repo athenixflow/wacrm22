@@ -25,6 +25,7 @@
 | `AI_REQUEST_TIMEOUT_MS`, `AI_CONTEXT_MESSAGE_LIMIT` | AI tuning | Optional | Server |
 | `AI_PROVIDER_ALLOWED_PRIVATE_HOSTS` | SSRF allow-list for self-hosted LLMs | Optional | Server (operator-only) |
 | `ALLOWED_DEV_ORIGINS` | Dev tunnel origins | Dev only | Server |
+| `RATE_LIMIT_STORE` | `memory` forces per-instance limiting; default is the shared Postgres store (migration 061) with memory fallback | Optional | Server |
 | `WACRM_API_KEY`, `WACRM_BASE_URL`, `WACRM_ENABLE_WRITES`, `WACRM_ENABLE_BROADCASTS` | MCP server package config | MCP only | Client machine |
 
 Planned additions: `GEMINI_API_KEY` (if platform-managed), `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `META_VERIFY_TOKEN`, `META_EMBEDDED_SIGNUP_CONFIG_ID`, `SENTRY_DSN`, `DATABASE_URL` (direct Postgres for the worker), encryption keyring vars. Add startup validation (zod) that fails fast.

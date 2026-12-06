@@ -11,7 +11,21 @@ and polish.
 
 ## [Unreleased] — RelayOS phase 0.5 (stabilise)
 
-No migration required.
+> **Migration recommended:** apply `supabase/migrations/061_shared_rate_limit.sql`.
+> Until it is applied the app logs `rate_limit.shared_store_unavailable`
+> and keeps the previous per-instance limiting, so deploying first is safe.
+
+### Added
+
+- **Rate limits now hold across instances.** Counters live in Postgres
+  (`rate_limit_hit`, migration 061) instead of each process's memory,
+  so multi-instance / serverless deploys no longer multiply every limit.
+  Bucket keys are SHA-256 hashed (no raw IPs or user ids stored).
+- **Startup configuration check.** A production server refuses to start
+  with missing or malformed required variables and logs which ones
+  (names only, never values).
+- **Structured, redacted JSON logs with request correlation ids**, starting
+  with the WhatsApp webhook; `onRequestError` logs every server error.
 
 ### Fixed
 

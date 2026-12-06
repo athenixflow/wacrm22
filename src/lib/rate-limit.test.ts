@@ -1,20 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   __resetRateLimitForTests,
+  __setRateLimitBackendForTests,
+  checkMemoryRateLimit,
   checkRateLimit,
   getClientIp,
   rateLimitResponse,
+  type SharedRateLimitBackend,
 } from "./rate-limit";
 
 const OPTS = { limit: 3, windowMs: 60_000 };
 
-describe("checkRateLimit", () => {
+describe("checkMemoryRateLimit (per-instance store and fallback)", () => {
   beforeEach(() => {
     __resetRateLimitForTests();
   });
 
   it("permits the first request and decrements remaining", () => {
-    const result = checkRateLimit("user:1", OPTS);
+    const result = checkMemoryRateLimit("user:1", OPTS);
     expect(result).toMatchObject({
       success: true,
       remaining: 2,
@@ -24,20 +27,20 @@ describe("checkRateLimit", () => {
   });
 
   it("permits exactly `limit` requests then rejects the next", () => {
-    expect(checkRateLimit("user:1", OPTS).success).toBe(true);
-    expect(checkRateLimit("user:1", OPTS).success).toBe(true);
-    expect(checkRateLimit("user:1", OPTS).success).toBe(true);
-    const over = checkRateLimit("user:1", OPTS);
+    expect(checkMemoryRateLimit("user:1", OPTS).success).toBe(true);
+    expect(checkMemoryRateLimit("user:1", OPTS).success).toBe(true);
+    expect(checkMemoryRateLimit("user:1", OPTS).success).toBe(true);
+    const over = checkMemoryRateLimit("user:1", OPTS);
     expect(over.success).toBe(false);
     expect(over.remaining).toBe(0);
   });
 
   it("keeps separate counters per key", () => {
-    checkRateLimit("user:1", OPTS);
-    checkRateLimit("user:1", OPTS);
-    checkRateLimit("user:1", OPTS);
+    checkMemoryRateLimit("user:1", OPTS);
+    checkMemoryRateLimit("user:1", OPTS);
+    checkMemoryRateLimit("user:1", OPTS);
     // user:1 is at the cap, user:2 should still be unaffected.
-    const other = checkRateLimit("user:2", OPTS);
+    const other = checkMemoryRateLimit("user:2", OPTS);
     expect(other.success).toBe(true);
     expect(other.remaining).toBe(2);
   });
@@ -49,19 +52,82 @@ describe("checkRateLimit", () => {
       vi.setSystemTime(t0);
       __resetRateLimitForTests();
 
-      checkRateLimit("user:1", OPTS);
-      checkRateLimit("user:1", OPTS);
-      checkRateLimit("user:1", OPTS);
-      expect(checkRateLimit("user:1", OPTS).success).toBe(false);
+      checkMemoryRateLimit("user:1", OPTS);
+      checkMemoryRateLimit("user:1", OPTS);
+      checkMemoryRateLimit("user:1", OPTS);
+      expect(checkMemoryRateLimit("user:1", OPTS).success).toBe(false);
 
       // Jump just past the window.
       vi.setSystemTime(t0 + OPTS.windowMs + 1);
-      const refreshed = checkRateLimit("user:1", OPTS);
+      const refreshed = checkMemoryRateLimit("user:1", OPTS);
       expect(refreshed.success).toBe(true);
       expect(refreshed.remaining).toBe(2);
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("checkRateLimit (shared store)", () => {
+  beforeEach(() => {
+    __resetRateLimitForTests();
+  });
+
+  it("uses the in-memory store when no shared store is configured", async () => {
+    __setRateLimitBackendForTests(null);
+    const results = [];
+    for (let i = 0; i < 4; i++) results.push(await checkRateLimit("user:1", OPTS));
+    expect(results.map((r) => r.success)).toEqual([true, true, true, false]);
+  });
+
+  it("delegates to the shared backend with a SHA-256 hashed key", async () => {
+    const backend = vi.fn<SharedRateLimitBackend>(async (_key, { limit }) => ({
+      success: true,
+      remaining: limit - 1,
+      reset: Date.now() + 60_000,
+      limit,
+    }));
+    __setRateLimitBackendForTests(backend);
+
+    const result = await checkRateLimit("peek:203.0.113.7", OPTS);
+
+    expect(result).toMatchObject({ success: true, remaining: 2, limit: 3 });
+    const [hashedKey, options] = backend.mock.calls[0];
+    // The raw identifier (here an IP) never reaches the database.
+    expect(hashedKey).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashedKey).not.toContain("203.0.113.7");
+    expect(options).toEqual(OPTS);
+    // Deterministic: the same key always maps to the same bucket.
+    await checkRateLimit("peek:203.0.113.7", OPTS);
+    expect(backend.mock.calls[1][0]).toBe(hashedKey);
+  });
+
+  it("honours a shared-store rejection (the limit holds across instances)", async () => {
+    __setRateLimitBackendForTests(async (_key, { limit }) => ({
+      success: false,
+      remaining: 0,
+      reset: Date.now() + 30_000,
+      limit,
+    }));
+    // A fresh instance with an empty memory store is still refused.
+    expect((await checkRateLimit("user:1", OPTS)).success).toBe(false);
+  });
+
+  it("falls back to per-instance limiting (never unlimited) when the store fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    __setRateLimitBackendForTests(async () => {
+      throw new Error("relation rate_limit_buckets does not exist");
+    });
+
+    const results = [];
+    for (let i = 0; i < 4; i++) results.push(await checkRateLimit("user:1", OPTS));
+
+    expect(results.map((r) => r.success)).toEqual([true, true, true, false]);
+    // One warning per interval, not one per request.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(warn.mock.calls[0][0]))).toMatchObject({
+      event: "rate_limit.shared_store_unavailable",
+    });
   });
 });
 
