@@ -64,17 +64,17 @@ BEGIN
   LOOP
     v_privs := ARRAY[]::text[];
     IF 'ALL' = ANY (r.cmds) OR 'SELECT' = ANY (r.cmds) THEN
-      v_privs := v_privs || 'SELECT';
+      v_privs := array_append(v_privs, 'SELECT');
     END IF;
     IF 'ALL' = ANY (r.cmds) OR 'INSERT' = ANY (r.cmds) THEN
-      v_privs := v_privs || 'INSERT';
+      v_privs := array_append(v_privs, 'INSERT');
     END IF;
     -- notifications: column-level UPDATE (read_at) only — see below.
     IF ('ALL' = ANY (r.cmds) OR 'UPDATE' = ANY (r.cmds)) AND r.tablename <> 'notifications' THEN
-      v_privs := v_privs || 'UPDATE';
+      v_privs := array_append(v_privs, 'UPDATE');
     END IF;
     IF 'ALL' = ANY (r.cmds) OR 'DELETE' = ANY (r.cmds) THEN
-      v_privs := v_privs || 'DELETE';
+      v_privs := array_append(v_privs, 'DELETE');
     END IF;
 
     IF array_length(v_privs, 1) > 0 THEN
