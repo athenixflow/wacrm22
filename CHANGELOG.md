@@ -11,7 +11,9 @@ and polish.
 
 ## [Unreleased] — RelayOS phase 0.5 (stabilise)
 
-> **Migrations:** apply `061_shared_rate_limit.sql` (any time — until it
+> **Migrations:** apply `063_explicit_table_grants.sql` (any time; required
+> on any Supabase project created after 2026-05-30, harmless on older
+> ones), `061_shared_rate_limit.sql` (any time — until it
 > is applied the app logs `rate_limit.shared_store_unavailable` and keeps
 > per-instance limiting) and `062_private_customer_media.sql` (**only after
 > this release is deployed** — the release works with the media buckets

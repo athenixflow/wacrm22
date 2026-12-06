@@ -17,7 +17,8 @@
 |---|---|---|---|---|
 | S1 | Customer media in **public** buckets | mig 023/039 `chat-media public=TRUE`; mig 016 `flow-media` | High | **Fixed in phase 0.5 (code) — migration 062 pending owner D-09:** authenticated `/api/storage` proxy + signed URLs for Meta/API; stored URLs converted at the edge (no backfill). `avatars` intentionally stays public |
 | S2 | Non-durable webhook processing; one bad tenant token aborts batch | `webhook/route.ts:282, :399` | High | try/catch per entry now; outbox + worker in Phase 1/6 |
-| S3 | No DB-level isolation tests | mig 034 header | High | pgTAP/integration harness in CI |
+| S3 | No DB-level isolation tests | mig 034 header | High | **Fixed in phase 0.5:** pgTAP suite (30 assertions) in CI against real Supabase |
+| S17 | No explicit table grants — app depends on platform default privileges that new Supabase projects (from 2026-05-30) no longer apply | all migrations; found by the S3 suite | High (availability) | **Fixed:** migration 063 grants derived from RLS policies; anon gets none |
 | S4 | Browser queries rely on RLS-only scoping (breaks with multi-membership) | e.g. `contacts/page.tsx`, `conversation-list.tsx` | High (latent) | Explicit workspace filters before enabling multi-membership |
 | S5 | No consent/opt-out handling for broadcasts | no matches in src/migrations | High (compliance) | Consent records, STOP handling, suppression lists (Phase 3/8) |
 | S6 | Non-tenant-scoped status updates (templates, broadcast recipients) | `template-webhook.ts:170`; `broadcast-recipient-webhook.ts` | Medium | Add account filter |
