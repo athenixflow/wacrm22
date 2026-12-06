@@ -69,3 +69,10 @@ jobs:
       # just the absence of an error.
       - name: Verify the resulting schema
         run: supabase db query --local --file supabase/ci/verify-schema.sql
+
+      # Database-level tenant isolation (RelayOS phase 0.5): acts as real
+      # signed-in users (role authenticated + JWT claims) and asserts that
+      # RLS, privilege triggers and grants stop cross-tenant reads/writes.
+      # --local only: this must never target a hosted project.
+      - name: Tenant isolation tests (pgTAP)
+        run: supabase test db --local supabase/tests
