@@ -134,9 +134,11 @@ SELECT throws_ok(
 -- ============================================================
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SET LOCAL ROLE anon;
-SELECT is((SELECT count(*)::int FROM contacts), 0, 'anon reads no contacts');
-SELECT is((SELECT count(*)::int FROM messages), 0, 'anon reads no messages');
-SELECT is((SELECT count(*)::int FROM accounts), 0, 'anon reads no accounts');
+-- anon holds no table privileges at all (migration 063), so reads are
+-- refused outright rather than filtered to zero rows by RLS.
+SELECT throws_ok($$SELECT count(*) FROM contacts$$, '42501', NULL, 'anon cannot read contacts');
+SELECT throws_ok($$SELECT count(*) FROM messages$$, '42501', NULL, 'anon cannot read messages');
+SELECT throws_ok($$SELECT count(*) FROM accounts$$, '42501', NULL, 'anon cannot read accounts');
 
 -- ============================================================
 -- Back to postgres: verify the attempted writes changed nothing.
