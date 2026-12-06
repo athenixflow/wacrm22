@@ -30,7 +30,7 @@
 | S11 | Outbound DNS-rebinding window; any port | `ssrf.ts`, `deliver.ts`, `openai-compatible.ts` | Medium | Resolve once and pin IP (custom agent/dispatcher); port allowlist |
 | S12 | Automation webhook header secrets in plaintext `step_config` | `automation_steps.step_config` | Medium | Encrypted connection references |
 | S13 | No audit log; no error monitoring; `console` logs may contain PII | — | Medium | `audit_logs`, Sentry, redacting logger |
-| S14 | CSP report-only with `unsafe-inline`/`unsafe-eval` | `next.config.ts` | Low | Nonce-based CSP, enforce |
+| S14 | CSP report-only with `unsafe-inline`/`unsafe-eval` | `next.config.ts` | Low | **Phase 0.5:** production drops `unsafe-eval`, adds `object-src 'none'`, reports collected at `/api/csp-report` → `csp.violation` logs. Remaining: nonce-based CSP (requires dynamic rendering) and switching to enforce — Phase 10 |
 | S15 | MCP allows `http://` base URL | `mcp-server/src/config.ts` | Low | https except localhost |
 | S16 | Keys survive member removal | `api_keys.created_by ON DELETE SET NULL` | Low | Policy decision D-08 |
 

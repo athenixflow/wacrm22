@@ -51,9 +51,10 @@ Estimates are **engineer-weeks for one senior full-stack engineer working with A
 | Restrict ciphertext / `key_hash` columns from non-admins | ⏸ **Proposed deferral to Phase 1A — owner decision requested.** Restricting the columns requires every read of `access_token` / `verify_token` / `api_key` / `embeddings_api_key` made under a caller's session to move to service-role reads first. Inventory (2026-12-06): routes `whatsapp/config` (GET + POST), `whatsapp/config/verify-registration`, `whatsapp/health`, `whatsapp/media/[mediaId]`, `whatsapp/react`, `whatsapp/broadcast`, `whatsapp/templates/{submit,sync,[id]×2}`, `ai/test`, `ai/config`; shared functions fed a session client: `loadAiConfig` (ai/draft, ai/playground), `loadEmbeddingsKey` (3 knowledge routes), `sendMessageToConversation` (whatsapp/send), `createBroadcast`/`deliverBroadcast`; plus the browser settings form (`components/settings/whatsapp-config.tsx` selects `*` — needs a `has_verify_token` column). ≈16 code paths incl. the core send path and ~12 test files. Exposure is AES-256-GCM ciphertext (key server-only) and non-replayable key hashes → Low. Phase 1A moves these reads behind server services anyway; doing it there avoids doing it twice. |
 | Private media buckets + signed URLs | ⏳ Next — needs D-09 (existing data) for the URL-rewrite migration; touches ~15 files incl. every Meta send path |
 | DB tenant-isolation test harness | ⏳ Blocked — needs Docker locally or permission to push the branch so GitHub Actions runs it |
-| Shared rate limiter | ⏳ Waiting on D-01 (hosting) |
-| Structured logger + env validation | ⏳ Not started (no blockers) |
-| Sentry | ⏳ Needs a Sentry account/DSN |
+| Shared rate limiter | ✅ Done — Postgres-backed (`rate_limit_hit`, migration 061), host-independent; memory fallback. Migration verified on PostgreSQL 17 (19 checks incl. concurrency); full Supabase replay pending CI |
+| Structured logger + env validation | ✅ Done — JSON logs with correlation ids + key-based redaction (webhook adopted first); startup config check refuses to start a misconfigured production server (verified with `next start`) |
+| Error monitoring | ◐ `onRequestError` hook logs every server error as structured JSON; forwarding to a monitoring service (e.g. Sentry) needs an account/DSN |
+| Security headers / CSP review | ✅ Done — prod drops `unsafe-eval`, `object-src 'none'`, violation reports collected at `/api/csp-report`; enforcement + nonces stay Phase 10 |
 | Rebrand | ⏳ Waiting on D-07 |
 
 ## Phase 1 proposal (for approval after this audit)

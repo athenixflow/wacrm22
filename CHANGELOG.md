@@ -26,6 +26,11 @@ and polish.
   (names only, never values).
 - **Structured, redacted JSON logs with request correlation ids**, starting
   with the WhatsApp webhook; `onRequestError` logs every server error.
+- **CSP violation reporting.** The (still report-only) Content-Security-Policy
+  now sends violations to `/api/csp-report`, logged as `csp.violation` with
+  query strings and paths stripped, so the policy can be enforced once the
+  logs are clean. Production no longer allows `'unsafe-eval'`, and plugins
+  are blocked (`object-src 'none'`).
 
 ### Fixed
 

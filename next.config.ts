@@ -18,7 +18,17 @@ const withNextIntl = createNextIntlPlugin("./src/i18n/request.ts");
  *   - Permissions-Policy: we don't use camera / microphone / etc, so
  *     deny them. A supply-chain compromise or a forgotten plugin
  *     can't silently opt back in.
+ *
+ * CSP reporting (RelayOS phase 0.5): violations are POSTed to
+ * /api/csp-report (both the legacy `report-uri` and the Reporting API
+ * `report-to` group) and land in the structured logs as
+ * `csp.violation`, so the policy can be enforced once those logs are
+ * clean. Production also drops 'unsafe-eval' — Next.js and React only
+ * need it in development (node_modules/next/dist/docs, CSP guide).
  */
+const IS_DEV = process.env.NODE_ENV === "development";
+const CSP_REPORT_PATH = "/api/csp-report";
+
 const SECURITY_HEADERS = [
   {
     key: "Strict-Transport-Security",
@@ -40,9 +50,9 @@ const SECURITY_HEADERS = [
     value: [
       "default-src 'self'",
       // Next.js needs 'unsafe-inline' for its inline hydration script
-      // and 'unsafe-eval' in dev + some production optimisations.
-      // Nonce-based CSP is a later project.
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+      // (nonce-based CSP is a later project). 'unsafe-eval' is only
+      // needed by React's dev-mode debugging.
+      `script-src 'self' 'unsafe-inline'${IS_DEV ? " 'unsafe-eval'" : ""}`,
       // Tailwind + inline style attributes on lots of components.
       "style-src 'self' 'unsafe-inline'",
       // Supabase public-bucket avatars, contact avatars (arbitrary
@@ -59,7 +69,16 @@ const SECURITY_HEADERS = [
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
+      // No plugins (<object>/<embed>) anywhere in the app.
+      "object-src 'none'",
+      `report-uri ${CSP_REPORT_PATH}`,
+      "report-to csp",
     ].join("; "),
+  },
+  {
+    // Reporting API endpoint group referenced by `report-to csp` above.
+    key: "Reporting-Endpoints",
+    value: `csp="${CSP_REPORT_PATH}"`,
   },
 ] as const;
 
